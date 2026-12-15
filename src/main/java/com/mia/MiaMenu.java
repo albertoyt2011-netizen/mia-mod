@@ -90,13 +90,13 @@ public class MiaMenu extends AbstractContainerMenu {
     }
 
     private static ItemStack relleno() {
-        return nombrar(new ItemStack(Items.GRAY_STAINED_GLASS_PANE), " ", ChatFormatting.GRAY);
+        return ItemStack.EMPTY; // hueco vacío: no se puede coger ni poner nada
     }
 
     private ItemStack itemVida() {
         int v = Math.round(mia.getHealth());
         int max = Math.round(mia.getMaxHealth());
-        return nombrar(new ItemStack(Items.RED_DYE, Math.max(1, (v + 1) / 2)), "Vida: " + v + "/" + max, ChatFormatting.RED);
+        return nombrar(new ItemStack(Items.GOLDEN_APPLE, Math.max(1, (v + 1) / 2)), "Vida: " + v + "/" + max, ChatFormatting.RED);
     }
 
     private ItemStack itemArmadura() {
