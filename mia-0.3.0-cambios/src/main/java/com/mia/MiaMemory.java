@@ -1,0 +1,69 @@
+package com.mia;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.reflect.TypeToken;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/** Objetivo, notas y charla reciente de Mía por jugador (config/mia_memoria.json). */
+public final class MiaMemory {
+    public static final class Data {
+        public String objetivo = "";
+        public List<String> notas = new ArrayList<>();
+        public List<String> charla = new ArrayList<>();
+        public boolean presentada = false; // ya se presentó al jugador: no repite el saludo
+        public int muertes = 0;
+
+        public void addNota(String n) {
+            notas.add(n);
+            while (notas.size() > 15) notas.remove(0);
+        }
+
+        public void addCharla(String t) {
+            charla.add(t);
+            while (charla.size() > 10) charla.remove(0);
+        }
+    }
+
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private final Path ruta = FabricLoader.getInstance().getConfigDir().resolve("mia_memoria.json");
+    private Map<String, Data> datos = new HashMap<>();
+
+    public static MiaMemory load() {
+        MiaMemory m = new MiaMemory();
+        try {
+            if (Files.exists(m.ruta)) {
+                Map<String, Data> leido = GSON.fromJson(Files.readString(m.ruta), new TypeToken<Map<String, Data>>() {}.getType());
+                if (leido != null) m.datos = leido;
+            }
+        } catch (Exception e) {
+            MiaMod.LOGGER.warn("No pude leer la memoria de Mía", e);
+        }
+        return m;
+    }
+
+    public Data of(UUID jugador) {
+        return datos.computeIfAbsent(jugador.toString(), k -> new Data());
+    }
+
+    public void reset(UUID jugador) {
+        datos.put(jugador.toString(), new Data());
+        save();
+    }
+
+    public void save() {
+        try {
+            Files.writeString(ruta, GSON.toJson(datos));
+        } catch (Exception e) {
+            MiaMod.LOGGER.warn("No pude guardar la memoria de Mía", e);
+        }
+    }
+}
