@@ -13,7 +13,7 @@ public final class MiaConfig {
     public String modelo = "gemini-3.5-flash-lite";     // con groq: "openai/gpt-oss-20b"
     public String modeloRespaldo = "gemini-3.1-flash-lite";
     public String clave = "";                           // tu API key
-    public int pensarCadaSegundos = 40;                 // 0 = solo responde cuando le hablas
+    public int pensarCadaSegundos = 25;                 // cada cuánto decide Gemini por su cuenta; 0 = solo cuando le hablas
 
     public static MiaConfig load() {
         Path ruta = FabricLoader.getInstance().getConfigDir().resolve("mia.json");

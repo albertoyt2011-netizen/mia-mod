@@ -31,7 +31,20 @@ public class MiaPlayer extends ServerPlayer {
         this.setJumping(false);
     }
 
+    /** Camina en línea recta hacia un punto (salta si choca con un bloque). */
     public void caminarHacia(Vec3 destino, boolean correr) {
+        mirarYAvanzar(destino, correr);
+        this.setJumping((this.horizontalCollision && this.onGround()) || this.isInWater());
+    }
+
+    /** Camina hacia el siguiente punto de una ruta: además salta si ese punto está más alto. */
+    public void caminarRuta(Vec3 destino, boolean correr) {
+        mirarYAvanzar(destino, correr);
+        boolean subir = destino.y - this.getY() > 0.6;
+        this.setJumping((this.onGround() && (subir || this.horizontalCollision)) || this.isInWater());
+    }
+
+    private void mirarYAvanzar(Vec3 destino, boolean correr) {
         double dx = destino.x - this.getX();
         double dz = destino.z - this.getZ();
         float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0F;
@@ -40,7 +53,6 @@ public class MiaPlayer extends ServerPlayer {
         this.setXRot(0.0F);
         this.zza = 1.0F;
         this.setSprinting(correr);
-        this.setJumping((this.horizontalCollision && this.onGround()) || this.isInWater());
     }
 
     /** Para reaparecer tras morir sin guardar el estado "muerta". */

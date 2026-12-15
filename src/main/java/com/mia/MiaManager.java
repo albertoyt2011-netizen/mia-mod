@@ -4,11 +4,13 @@ import com.google.gson.JsonObject;
 import com.mojang.authlib.GameProfile;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
@@ -18,9 +20,16 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.food.FoodProperties;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -39,6 +48,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -52,6 +63,8 @@ public final class MiaManager {
     private static MinecraftServer server;
     private static MiaConfig config;
     private static MiaMemory memory;
+    /** Mientras es true se tapan los mensajes "Mia se unió al juego" del servidor. */
+    private static boolean silencio = false;
 
     private MiaManager() {}
 
@@ -67,11 +80,41 @@ public final class MiaManager {
         String tarea;                      // null | madera
         BlockPos objetivo;
         float progreso;
-        Vec3 ultimaPos;
+        int intentosArbol;
         final Set<BlockPos> ignorados = new HashSet<>();
+        // navegación
+        List<BlockPos> ruta;
+        int rutaIdx;
+        long rutaTick;
+        BlockPos rutaMeta;
+        Vec3 ultPos;
+        int atasco;
+        // explorar y recoger
+        BlockPos exploraMeta;
+        long exploraHasta;
+        int exploraIntentos;
+        long recogerHasta;
     }
 
     private static final int META_TRONCOS = 16;
+    private static final int EN_CAMINO = 0, LLEGO = 1, SIN_RUTA = -1;
+
+    // equipo, de mejor a peor
+    private static final Item[] CASCOS = {Items.NETHERITE_HELMET, Items.DIAMOND_HELMET, Items.IRON_HELMET,
+        Items.CHAINMAIL_HELMET, Items.GOLDEN_HELMET, Items.TURTLE_HELMET, Items.LEATHER_HELMET};
+    private static final Item[] PETOS = {Items.NETHERITE_CHESTPLATE, Items.DIAMOND_CHESTPLATE, Items.IRON_CHESTPLATE,
+        Items.CHAINMAIL_CHESTPLATE, Items.GOLDEN_CHESTPLATE, Items.LEATHER_CHESTPLATE};
+    private static final Item[] PANTALONES = {Items.NETHERITE_LEGGINGS, Items.DIAMOND_LEGGINGS, Items.IRON_LEGGINGS,
+        Items.CHAINMAIL_LEGGINGS, Items.GOLDEN_LEGGINGS, Items.LEATHER_LEGGINGS};
+    private static final Item[] BOTAS = {Items.NETHERITE_BOOTS, Items.DIAMOND_BOOTS, Items.IRON_BOOTS,
+        Items.CHAINMAIL_BOOTS, Items.GOLDEN_BOOTS, Items.LEATHER_BOOTS};
+    private static final EquipmentSlot[] PIEZAS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+    private static final Item[][] ARMADURA = {CASCOS, PETOS, PANTALONES, BOTAS};
+    private static final Item[] ARMAS = {Items.NETHERITE_SWORD, Items.DIAMOND_SWORD, Items.IRON_SWORD, Items.STONE_SWORD,
+        Items.GOLDEN_SWORD, Items.WOODEN_SWORD, Items.NETHERITE_AXE, Items.DIAMOND_AXE, Items.IRON_AXE,
+        Items.STONE_AXE, Items.GOLDEN_AXE, Items.WOODEN_AXE};
+    private static final Item[] HACHAS = {Items.NETHERITE_AXE, Items.DIAMOND_AXE, Items.IRON_AXE, Items.STONE_AXE,
+        Items.GOLDEN_AXE, Items.WOODEN_AXE};
 
     public static void init() {
         config = MiaConfig.load();
@@ -88,6 +131,16 @@ public final class MiaManager {
         });
         ServerMessageEvents.CHAT_MESSAGE.register((msg, sender, params) ->
             alChat(sender, msg.decoratedContent().getString()));
+        // sin avisos de "Mia se unió al juego" cada vez que aparece o reaparece
+        ServerMessageEvents.ALLOW_GAME_MESSAGE.register((s, mensaje, overlay) -> !silencio);
+        // clic derecho sobre Mía: abre su interfaz
+        UseEntityCallback.EVENT.register((jugador, mundo, mano, entidad, golpe) -> {
+            if (mano == InteractionHand.MAIN_HAND && entidad instanceof MiaPlayer m && jugador instanceof ServerPlayer sp) {
+                abrirInterfaz(sp, m);
+                return InteractionResult.SUCCESS;
+            }
+            return InteractionResult.PASS;
+        });
     }
 
     // ---------- ciclo de vida ----------
@@ -99,8 +152,13 @@ public final class MiaManager {
         ServerLevel nivel = (ServerLevel) owner.level();
         MiaPlayer mia = new MiaPlayer(srv, nivel, perfil, ClientInformation.createDefault());
         mia.setPos(owner.getX(), owner.getY(), owner.getZ());
-        srv.getPlayerList().placeNewPlayer(new MiaConnection(), mia,
-            new CommonListenerCookie(perfil, 0, mia.clientInformation(), false));
+        silencio = true;
+        try {
+            srv.getPlayerList().placeNewPlayer(new MiaConnection(), mia,
+                new CommonListenerCookie(perfil, 0, mia.clientInformation(), false));
+        } finally {
+            silencio = false;
+        }
         mia.setGameMode(GameType.SURVIVAL);
         mia.teleportTo(nivel, owner.getX() + 1, owner.getY(), owner.getZ(), Set.of(), owner.getYRot(), 0.0F, false);
         return mia;
@@ -108,22 +166,50 @@ public final class MiaManager {
 
     private static void quitar(MinecraftServer srv, Companion c) {
         if (c.mia == null || c.mia.isRemoved()) return;
+        silencio = true;
         try {
             srv.getPlayerList().remove(c.mia);
         } catch (Exception e) {
             MiaMod.LOGGER.warn("No pude retirar a Mía", e);
+        } finally {
+            silencio = false;
         }
     }
 
     private static void reaparecer(MinecraftServer srv, ServerPlayer owner, Companion c) {
+        MiaMemory.Data mem = memory.of(owner.getUUID());
+        mem.muertes++;
+        memory.save();
         c.mia.revivir();
         c.mia.setPos(owner.position());
         quitar(srv, c);
         c.mia = aparecer(srv, owner);
         c.tarea = null;
         c.objetivo = null;
-        c.evento = "acabas de morir y has reaparecido junto al jugador, sin tus cosas";
-        c.ultimoPensar = 0; // piensa pronto
+        c.enemigo = null;
+        limpiarRuta(c);
+        c.evento = "acabas de morir (ya van " + mem.muertes + " veces) y has reaparecido junto al jugador, sin tus cosas. "
+            + "Ya os conocéis: no te presentes ni saludes de nuevo.";
+        c.ultimoPensar = srv.getTickCount() - config.pensarCadaSegundos * 20L + 100; // piensa en unos 5 segundos
+    }
+
+    // ---------- interfaz (clic derecho) ----------
+
+    private static void abrirInterfaz(ServerPlayer jugador, MiaPlayer mia) {
+        Companion duena = null;
+        for (Companion x : COMPANIONS.values()) if (x.mia == mia) duena = x;
+        final Companion c = duena;
+        Supplier<String> queHace = () -> c == null ? "—" : quehace(c);
+        jugador.openMenu(new SimpleMenuProvider((id, inv, p) -> new MiaMenu(id, inv, mia, queHace), Component.literal("Mia")));
+    }
+
+    private static String quehace(Companion c) {
+        if ("madera".equals(c.tarea)) return "talando árboles";
+        return switch (c.modo) {
+            case "stay" -> "esperando aquí";
+            case "free" -> "paseando a su aire";
+            default -> "siguiéndote";
+        };
     }
 
     // ---------- tick ----------
@@ -140,7 +226,12 @@ public final class MiaManager {
                 COMPANIONS.put(owner.getUUID(), c);
                 try {
                     c.mia = aparecer(srv, owner);
-                    decir(owner, "¡Hola! Soy Mía. Háblame escribiendo \"ia hola\" en el chat.");
+                    MiaMemory.Data mem = memory.of(owner.getUUID());
+                    if (!mem.presentada) {
+                        mem.presentada = true;
+                        memory.save();
+                        decir(owner, "¡Hola! Soy Mía. Háblame escribiendo \"ia hola\" en el chat, o haz clic derecho sobre mí.");
+                    }
                 } catch (Exception e) {
                     MiaMod.LOGGER.error("No pude crear a Mía", e);
                 }
@@ -167,11 +258,19 @@ public final class MiaManager {
         }
         c.muertaTicks = 0;
         mia.parar();
-        if (ahora % 100 == 0) mia.getFoodData().setFoodLevel(20); // provisional: aún no sabe comer
+        // si no tiene nada que comer, no se deja morir de hambre del todo
+        if (ahora % 100 == 0 && mia.getFoodData().getFoodLevel() < 6 && !tieneComida(mia)) mia.getFoodData().setFoodLevel(6);
 
-        if (!combatir(c, mia, ahora)) {
-            if (c.tarea != null) hacerTarea(c, mia, owner, ahora);
-            else comportamiento(c, mia, owner, ahora);
+        if (owner.containerMenu instanceof MiaMenu) { // el jugador mira su interfaz: se queda quieta y lo mira
+            mia.lookAt(EntityAnchorArgument.Anchor.EYES, owner.getEyePosition());
+        } else if (combatir(c, mia, ahora)) {
+            if (mia.isUsingItem()) mia.stopUsingItem(); // deja de comer si la atacan
+        } else {
+            if (ahora % 20 == 0) cuidarse(c, mia);
+            if (!mia.isUsingItem()) { // mientras come se queda quieta
+                if (c.tarea != null) hacerTarea(c, mia, owner, ahora);
+                else comportamiento(c, mia, owner, ahora);
+            }
         }
 
         if (config.pensarCadaSegundos > 0 && !c.ocupada && !config.clave.isBlank()
@@ -180,7 +279,149 @@ public final class MiaManager {
         }
     }
 
-    /** Reflejo: pelea contra monstruos cercanos. */
+    // ---------- reflejos: equiparse y comer ----------
+
+    /** Se pone la mejor armadura que lleve en la mochila y un escudo, y come si tiene hambre. */
+    private static void cuidarse(Companion c, MiaPlayer mia) {
+        equiparSola(mia);
+        if (c.enemigo == null && !mia.isUsingItem() && mia.getFoodData().getFoodLevel() <= 14) comer(mia, null);
+    }
+
+    private static int rango(ItemStack s, Item[] lista) {
+        if (s.isEmpty()) return 99;
+        for (int i = 0; i < lista.length; i++) if (s.is(lista[i])) return i;
+        return 99;
+    }
+
+    /** Lo usa la interfaz: ¿puede ir este objeto en esa pieza de armadura? */
+    public static boolean cabeEn(EquipmentSlot pieza, ItemStack s) {
+        for (int k = 0; k < PIEZAS.length; k++) {
+            if (PIEZAS[k] == pieza) {
+                return rango(s, ARMADURA[k]) < 99
+                    || (pieza == EquipmentSlot.HEAD && s.is(Items.CARVED_PUMPKIN))
+                    || (pieza == EquipmentSlot.CHEST && s.is(Items.ELYTRA));
+            }
+        }
+        return true;
+    }
+
+    private static void equiparSola(MiaPlayer mia) {
+        var inv = mia.getInventory();
+        for (int k = 0; k < PIEZAS.length; k++) {
+            int mejorR = rango(mia.getItemBySlot(PIEZAS[k]), ARMADURA[k]), mejorJ = -1;
+            for (int j = 0; j < 36; j++) {
+                int r = rango(inv.getItem(j), ARMADURA[k]);
+                if (r < mejorR) {
+                    mejorR = r;
+                    mejorJ = j;
+                }
+            }
+            if (mejorJ >= 0) ponerEnEquipo(mia, PIEZAS[k], mejorJ);
+        }
+        if (mia.getItemBySlot(EquipmentSlot.OFFHAND).isEmpty()) {
+            for (int j = 0; j < 36; j++) {
+                if (inv.getItem(j).is(Items.SHIELD)) {
+                    ponerEnEquipo(mia, EquipmentSlot.OFFHAND, j);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void equiparMano(MiaPlayer mia, Item[] lista) {
+        var inv = mia.getInventory();
+        int mejorR = rango(mia.getMainHandItem(), lista), mejorJ = -1;
+        for (int j = 0; j < 36; j++) {
+            int r = rango(inv.getItem(j), lista);
+            if (r < mejorR) {
+                mejorR = r;
+                mejorJ = j;
+            }
+        }
+        if (mejorJ >= 0) ponerEnEquipo(mia, EquipmentSlot.MAINHAND, mejorJ);
+    }
+
+    /** Intercambia lo que lleva en esa pieza con el objeto de la mochila (casilla j). */
+    private static void ponerEnEquipo(MiaPlayer mia, EquipmentSlot pieza, int j) {
+        var inv = mia.getInventory();
+        ItemStack nuevo = inv.getItem(j);
+        ItemStack viejo = mia.getItemBySlot(pieza);
+        if (nuevo.isEmpty() || nuevo == viejo) return;
+        mia.setItemSlot(pieza, nuevo.copy());
+        inv.setItem(j, viejo.isEmpty() ? ItemStack.EMPTY : viejo.copy());
+    }
+
+    private static boolean malaComida(ItemStack s) {
+        return s.is(Items.ROTTEN_FLESH) || s.is(Items.SPIDER_EYE) || s.is(Items.POISONOUS_POTATO)
+            || s.is(Items.PUFFERFISH) || s.is(Items.CHORUS_FRUIT) || s.is(Items.CHICKEN)
+            || s.is(Items.GOLDEN_APPLE) || s.is(Items.ENCHANTED_GOLDEN_APPLE);
+    }
+
+    private static boolean tieneComida(MiaPlayer mia) {
+        var inv = mia.getInventory();
+        for (int j = 0; j < 36; j++) {
+            ItemStack s = inv.getItem(j);
+            if (!s.isEmpty() && s.get(DataComponents.FOOD) != null && !malaComida(s)) return true;
+        }
+        return false;
+    }
+
+    /** Elige qué comer (el que le pidió Gemini, o el que mejor le viene) y empieza a comerlo. */
+    private static boolean comer(MiaPlayer mia, String nombre) {
+        var inv = mia.getInventory();
+        int hambre = 20 - mia.getFoodData().getFoodLevel();
+        int mejorJ = -1;
+        double mejorP = -1;
+        for (int j = 0; j < 36; j++) {
+            ItemStack s = inv.getItem(j);
+            if (s.isEmpty()) continue;
+            FoodProperties f = s.get(DataComponents.FOOD);
+            if (f == null) continue;
+            double p;
+            if (nombre != null && !nombre.isBlank()) {
+                if (!normalizar(s.getHoverName().getString()).contains(nombre)) continue;
+                p = f.nutrition();
+            } else {
+                if (malaComida(s)) continue;
+                p = f.nutrition() <= hambre + 2 ? 100 + f.nutrition() : 100 - f.nutrition();
+            }
+            if (p > mejorP) {
+                mejorP = p;
+                mejorJ = j;
+            }
+        }
+        if (mejorJ < 0) return false;
+        ponerEnEquipo(mia, EquipmentSlot.MAINHAND, mejorJ);
+        mia.startUsingItem(InteractionHand.MAIN_HAND);
+        return true;
+    }
+
+    /** Gemini pide ponerse o llevar en la mano algo concreto de la mochila. */
+    private static boolean equiparNombre(MiaPlayer mia, String nombre) {
+        var inv = mia.getInventory();
+        for (int j = 0; j < 36; j++) {
+            ItemStack s = inv.getItem(j);
+            if (s.isEmpty() || !normalizar(s.getHoverName().getString()).contains(nombre)) continue;
+            EquipmentSlot destino = EquipmentSlot.MAINHAND;
+            if (s.is(Items.SHIELD)) destino = EquipmentSlot.OFFHAND;
+            else for (EquipmentSlot e : PIEZAS) if (cabeEn(e, s)) destino = e;
+            ponerEnEquipo(mia, destino, j);
+            return true;
+        }
+        return false;
+    }
+
+    // ---------- vista ----------
+
+    private static boolean veMob(ServerLevel nivel, MiaPlayer mia, Mob m) {
+        Vec3 ojos = mia.getEyePosition();
+        return MiaRuta.ver(nivel, ojos, m.getEyePosition())
+            || MiaRuta.ver(nivel, ojos, m.position().add(0, m.getBbHeight() / 2.0, 0));
+    }
+
+    // ---------- combate ----------
+
+    /** Reflejo: pelea contra monstruos cercanos que ve (o que tiene pegados). */
     private static boolean combatir(Companion c, MiaPlayer mia, long ahora) {
         Mob foe = c.enemigo;
         if (foe == null || !foe.isAlive() || foe.level() != mia.level() || mia.distanceTo(foe) > 8 || ahora % 5 == 0) {
@@ -188,6 +429,7 @@ public final class MiaManager {
             c.enemigo = foe;
         }
         if (foe == null) return false;
+        if (ahora % 10 == 0) equiparMano(mia, ARMAS);
         mia.lookAt(EntityAnchorArgument.Anchor.EYES, foe.getEyePosition());
         double d = mia.distanceTo(foe);
         if (d > 2.6) mia.caminarHacia(foe.position(), true);
@@ -198,9 +440,65 @@ public final class MiaManager {
     }
 
     private static Mob buscarEnemigo(MiaPlayer mia, double radio) {
-        List<Mob> lista = mia.level().getEntitiesOfClass(Mob.class, mia.getBoundingBox().inflate(radio),
-            m -> m instanceof Enemy && m.isAlive());
+        ServerLevel nivel = (ServerLevel) mia.level();
+        List<Mob> lista = nivel.getEntitiesOfClass(Mob.class, mia.getBoundingBox().inflate(radio),
+            m -> m instanceof Enemy && m.isAlive() && (mia.distanceTo(m) < 3.0F || veMob(nivel, mia, m)));
         return lista.stream().min(Comparator.comparingDouble(m -> m.distanceToSqr(mia))).orElse(null);
+    }
+
+    // ---------- comportamiento y navegación ----------
+
+    private static void limpiarRuta(Companion c) {
+        c.ruta = null;
+        c.rutaMeta = null;
+        c.atasco = 0;
+    }
+
+    /**
+     * Camina hacia 'hint' por un camino que rodea los obstáculos hasta una casilla que cumpla 'meta'.
+     * Devuelve EN_CAMINO, LLEGO o SIN_RUTA (no encontró camino: avanza en línea recta como último recurso).
+     */
+    private static int navegar(Companion c, MiaPlayer mia, long ahora, BlockPos hint, Predicate<BlockPos> meta, boolean correr) {
+        ServerLevel nivel = (ServerLevel) mia.level();
+        BlockPos aqui = mia.blockPosition();
+        if (meta.test(aqui)) return LLEGO;
+
+        if (ahora % 20 == 0) { // ¿se ha quedado atascada?
+            if (c.ultPos != null && c.ruta != null && c.rutaIdx < c.ruta.size()
+                && c.ultPos.distanceToSqr(mia.position()) < 0.04) {
+                c.atasco++;
+                c.rutaTick = -1000; // recalcula
+            } else if (c.ultPos != null && c.ultPos.distanceToSqr(mia.position()) > 0.5) {
+                c.atasco = 0;
+            }
+            c.ultPos = mia.position();
+        }
+
+        boolean agotada = c.ruta != null && c.rutaIdx >= c.ruta.size();
+        boolean nueva = c.ruta == null || c.rutaMeta == null || c.rutaMeta.distSqr(hint) > 9
+            || ahora - c.rutaTick > 80 || (agotada && ahora - c.rutaTick >= 10);
+        if (nueva) {
+            c.rutaTick = ahora;
+            c.rutaMeta = hint;
+            c.ruta = MiaRuta.buscar(nivel, aqui, meta, hint, 2500);
+            c.rutaIdx = 0;
+        }
+        if (c.ruta == null) {
+            mia.caminarRuta(Vec3.atBottomCenterOf(hint), correr);
+            return SIN_RUTA;
+        }
+        if (c.rutaIdx >= c.ruta.size()) return SIN_RUTA; // el camino parcial se acabó y no llegó
+
+        BlockPos wp = c.ruta.get(c.rutaIdx);
+        Vec3 centro = Vec3.atBottomCenterOf(wp);
+        if (Math.hypot(centro.x - mia.getX(), centro.z - mia.getZ()) < 0.5 && Math.abs(mia.getY() - wp.getY()) < 1.3) {
+            c.rutaIdx++;
+            if (c.rutaIdx >= c.ruta.size()) return EN_CAMINO;
+            wp = c.ruta.get(c.rutaIdx);
+            centro = Vec3.atBottomCenterOf(wp);
+        }
+        mia.caminarRuta(centro, correr);
+        return EN_CAMINO;
     }
 
     private static void comportamiento(Companion c, MiaPlayer mia, ServerPlayer owner, long ahora) {
@@ -208,13 +506,26 @@ public final class MiaManager {
         boolean mismoNivel = owner.level() == mia.level();
         if (!mismoNivel || mia.distanceTo(owner) > 40) {
             mia.teleportTo((ServerLevel) owner.level(), o.x, o.y, o.z, Set.of(), mia.getYRot(), mia.getXRot(), false);
+            limpiarRuta(c);
             return;
         }
         double d = Math.hypot(o.x - mia.getX(), o.z - mia.getZ());
+        if (c.atasco >= 6 && d > 10) { // no hay manera de llegar: se teletransporta con el jugador
+            mia.teleportTo((ServerLevel) owner.level(), o.x, o.y, o.z, Set.of(), mia.getYRot(), mia.getXRot(), false);
+            limpiarRuta(c);
+            return;
+        }
         switch (c.modo) {
             case "follow" -> {
-                if (d > 4) mia.caminarHacia(o, d > 9 || owner.isSprinting());
-                else mia.lookAt(EntityAnchorArgument.Anchor.EYES, owner.getEyePosition());
+                if (d > 4) {
+                    BlockPos hint = owner.blockPosition();
+                    navegar(c, mia, ahora, hint,
+                        p -> Math.hypot(p.getX() + 0.5 - o.x, p.getZ() + 0.5 - o.z) <= 3.0 && Math.abs(p.getY() - hint.getY()) <= 3,
+                        d > 9 || owner.isSprinting());
+                } else {
+                    limpiarRuta(c);
+                    mia.lookAt(EntityAnchorArgument.Anchor.EYES, owner.getEyePosition());
+                }
             }
             case "free" -> {
                 if (c.destino == null || ahora >= c.siguienteVuelta) {
@@ -222,8 +533,15 @@ public final class MiaManager {
                     double ang = r.nextDouble() * Math.PI * 2, rad = 3 + r.nextDouble() * 9;
                     c.destino = o.add(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
                     c.siguienteVuelta = ahora + 100 + r.nextInt(100);
+                    limpiarRuta(c);
                 }
-                if (Math.hypot(c.destino.x - mia.getX(), c.destino.z - mia.getZ()) > 1.5) mia.caminarHacia(c.destino, false);
+                Vec3 dest = c.destino;
+                if (Math.hypot(dest.x - mia.getX(), dest.z - mia.getZ()) > 1.5) {
+                    BlockPos hint = BlockPos.containing(dest.x, o.y, dest.z);
+                    navegar(c, mia, ahora, hint,
+                        p -> Math.hypot(p.getX() + 0.5 - dest.x, p.getZ() + 0.5 - dest.z) <= 1.5 && Math.abs(p.getY() - hint.getY()) <= 3,
+                        false);
+                }
             }
             default -> { // stay
                 if (d < 10) mia.lookAt(EntityAnchorArgument.Anchor.EYES, owner.getEyePosition());
@@ -241,6 +559,7 @@ public final class MiaManager {
     private static void talar(Companion c, MiaPlayer mia, ServerPlayer owner, long ahora) {
         if (owner.level() != mia.level()) { // cambió de dimensión: deja la tarea y vuelve con el jugador
             c.tarea = null;
+            limpiarRuta(c);
             return;
         }
         ServerLevel nivel = (ServerLevel) mia.level();
@@ -248,34 +567,45 @@ public final class MiaManager {
             terminarTarea(c, "ya llevas " + META_TRONCOS + " troncos: terminaste de talar");
             return;
         }
+        if (ahora % 20 == 0) equiparMano(mia, HACHAS);
         if (c.objetivo != null && !nivel.getBlockState(c.objetivo).is(BlockTags.LOGS)) {
             c.objetivo = null;
             c.progreso = 0;
         }
-        if (c.objetivo == null) {
-            c.objetivo = buscarTronco(nivel, mia, c.ignorados);
-            c.progreso = 0;
-            c.ultimaPos = null;
-            if (c.objetivo == null) {
-                terminarTarea(c, "no hay más árboles a la vista");
+
+        // recoge lo que cayó del último tronco
+        if (c.objetivo == null && ahora < c.recogerHasta) {
+            ItemEntity it = dropCercano(nivel, mia);
+            if (it != null && mia.distanceTo(it) > 1.0F) {
+                BlockPos ip = it.blockPosition();
+                navegar(c, mia, ahora, ip, p -> p.distSqr(ip) <= 2, false);
                 return;
             }
         }
-        BlockPos pos = c.objetivo;
-        Vec3 centro = Vec3.atCenterOf(pos);
-        if (mia.getEyePosition().distanceTo(centro) > 4.0) {
-            double h = Math.hypot(centro.x - mia.getX(), centro.z - mia.getZ());
-            if (h < 1.6) { // está justo al lado pero no llega (muy alto): prueba con otro tronco
-                c.ignorados.add(pos);
-                c.objetivo = null;
+
+        // solo talará árboles que VE
+        if (c.objetivo == null) {
+            if (ahora % 10 == 0) {
+                BlockPos t = buscarTroncoVisible(nivel, mia, c.ignorados);
+                if (t != null) {
+                    c.objetivo = t;
+                    c.progreso = 0;
+                    c.intentosArbol = 0;
+                    c.exploraMeta = null;
+                    c.exploraIntentos = 0;
+                    limpiarRuta(c);
+                }
+            }
+            if (c.objetivo == null) {
+                explorar(c, mia, ahora); // no ve ninguno: da una vuelta para buscar
                 return;
             }
-            mia.caminarHacia(centro, false);
-            if (ahora % 40 == 0) {
-                if (c.ultimaPos != null && c.ultimaPos.distanceTo(mia.position()) < 0.5) desatascar(c, mia, nivel, pos);
-                c.ultimaPos = mia.position();
-            }
-        } else {
+        }
+
+        BlockPos pos = c.objetivo;
+        Vec3 centro = Vec3.atCenterOf(pos);
+        Vec3 ojos = mia.getEyePosition();
+        if (ojos.distanceToSqr(centro) <= 16.0 && MiaRuta.ver(nivel, ojos, centro)) {
             mia.lookAt(EntityAnchorArgument.Anchor.EYES, centro);
             BlockState estado = nivel.getBlockState(pos);
             c.progreso += estado.getDestroyProgress(mia, nivel, pos);
@@ -283,38 +613,105 @@ public final class MiaManager {
                 mia.gameMode.destroyBlock(pos);
                 c.objetivo = null;
                 c.progreso = 0;
+                c.recogerHasta = ahora + 80;
+            }
+            return;
+        }
+
+        int r = navegar(c, mia, ahora, pos, p -> alcanza(nivel, p, centro), false);
+        if (r == SIN_RUTA || c.atasco >= 4) {
+            c.atasco = 0;
+            if (!cortarHojas(mia, nivel) && ++c.intentosArbol > 3) { // no hay manera de llegar a ese tronco
+                c.ignorados.add(pos);
+                c.objetivo = null;
+                limpiarRuta(c);
+            }
+        } else if (r == LLEGO) { // está en el sitio pero aún no lo alcanza: reintenta un poco
+            limpiarRuta(c);
+            if (++c.intentosArbol > 5) {
+                c.ignorados.add(pos);
+                c.objetivo = null;
             }
         }
     }
 
-    /** Si no avanza: rompe las hojas que le estorban; si no son hojas, descarta ese tronco. */
-    private static void desatascar(Companion c, MiaPlayer mia, ServerLevel nivel, BlockPos objetivo) {
+    /** Casilla desde la que, de pie, ve el tronco y llega a picarlo. */
+    private static boolean alcanza(ServerLevel nivel, BlockPos p, Vec3 centro) {
+        Vec3 ojos = new Vec3(p.getX() + 0.5, p.getY() + 1.62, p.getZ() + 0.5);
+        return ojos.distanceToSqr(centro) <= 12.25 && MiaRuta.ver(nivel, ojos, centro);
+    }
+
+    private static void explorar(Companion c, MiaPlayer mia, long ahora) {
+        BlockPos aqui = mia.blockPosition();
+        boolean llego = c.exploraMeta != null
+            && Math.abs(aqui.getX() - c.exploraMeta.getX()) + Math.abs(aqui.getZ() - c.exploraMeta.getZ()) <= 3;
+        if (c.exploraMeta == null || llego || ahora > c.exploraHasta) {
+            if (++c.exploraIntentos > 8) {
+                terminarTarea(c, "no veo árboles por aquí, he dado varias vueltas y nada");
+                return;
+            }
+            ThreadLocalRandom r = ThreadLocalRandom.current();
+            double ang = r.nextDouble() * Math.PI * 2;
+            c.exploraMeta = aqui.offset((int) Math.round(Math.cos(ang) * 14), 0, (int) Math.round(Math.sin(ang) * 14));
+            c.exploraHasta = ahora + 240;
+            limpiarRuta(c);
+        }
+        BlockPos meta = c.exploraMeta;
+        navegar(c, mia, ahora, meta,
+            p -> Math.abs(p.getX() - meta.getX()) + Math.abs(p.getZ() - meta.getZ()) <= 2 && Math.abs(p.getY() - meta.getY()) <= 8,
+            false);
+    }
+
+    /** Si algo le estorba en el camino y son hojas, las corta. */
+    private static boolean cortarHojas(MiaPlayer mia, ServerLevel nivel) {
         Vec3 dir = mia.getLookAngle();
         for (int dy = 0; dy <= 1; dy++) {
             BlockPos p = BlockPos.containing(mia.getX() + dir.x * 0.9, mia.getY() + dy, mia.getZ() + dir.z * 0.9);
             if (nivel.getBlockState(p).is(BlockTags.LEAVES)) {
                 mia.gameMode.destroyBlock(p);
-                return;
+                return true;
             }
         }
-        c.ignorados.add(objetivo);
-        c.objetivo = null;
+        return false;
     }
 
-    private static BlockPos buscarTronco(ServerLevel nivel, MiaPlayer mia, Set<BlockPos> ignorados) {
+    /** El tronco más cercano de los que tiene a la vista (sin bloques sólidos en medio). */
+    private static BlockPos buscarTroncoVisible(ServerLevel nivel, MiaPlayer mia, Set<BlockPos> ignorados) {
         BlockPos base = mia.blockPosition();
-        BlockPos mejor = null;
-        double mejorD = Double.MAX_VALUE;
-        for (BlockPos p : BlockPos.betweenClosed(base.offset(-20, -4, -20), base.offset(20, 8, 20))) {
-            if (!nivel.getBlockState(p).is(BlockTags.LOGS)) continue;
-            if (ignorados.contains(p)) continue;
-            double d = p.distSqr(base);
-            if (d < mejorD) {
-                mejorD = d;
-                mejor = p.immutable();
-            }
+        Vec3 ojos = mia.getEyePosition();
+        List<BlockPos> lista = new ArrayList<>();
+        for (BlockPos p : BlockPos.betweenClosed(base.offset(-16, -3, -16), base.offset(16, 10, 16))) {
+            if (!nivel.getBlockState(p).is(BlockTags.LOGS) || ignorados.contains(p)) continue;
+            lista.add(p.immutable());
         }
-        return mejor;
+        lista.sort(Comparator.comparingDouble(p -> p.distSqr(base)));
+        int n = 0;
+        for (BlockPos p : lista) {
+            if (++n > 40) break;
+            if (MiaRuta.ver(nivel, ojos, Vec3.atCenterOf(p))) return p;
+        }
+        return null;
+    }
+
+    private static int troncosVisibles(ServerLevel nivel, MiaPlayer mia) {
+        BlockPos base = mia.blockPosition();
+        Vec3 ojos = mia.getEyePosition();
+        List<BlockPos> lista = new ArrayList<>();
+        for (BlockPos p : BlockPos.betweenClosed(base.offset(-16, -3, -16), base.offset(16, 10, 16))) {
+            if (nivel.getBlockState(p).is(BlockTags.LOGS)) lista.add(p.immutable());
+        }
+        lista.sort(Comparator.comparingDouble(p -> p.distSqr(base)));
+        int vistos = 0, n = 0;
+        for (BlockPos p : lista) {
+            if (++n > 40) break;
+            if (MiaRuta.ver(nivel, ojos, Vec3.atCenterOf(p))) vistos++;
+        }
+        return vistos;
+    }
+
+    private static ItemEntity dropCercano(ServerLevel nivel, MiaPlayer mia) {
+        List<ItemEntity> l = nivel.getEntitiesOfClass(ItemEntity.class, mia.getBoundingBox().inflate(7), e -> e.isAlive());
+        return l.stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(mia))).orElse(null);
     }
 
     private static int troncos(MiaPlayer mia) {
@@ -333,6 +730,7 @@ public final class MiaManager {
         c.modo = "follow";
         c.evento = texto;
         c.ultimoPensar = 0; // piensa pronto para comentarlo
+        limpiarRuta(c);
     }
 
     // ---------- chat e IA ----------
@@ -384,24 +782,42 @@ public final class MiaManager {
 
     private static String estado(Companion c, ServerPlayer owner, MiaMemory.Data mem, String mensaje) {
         MiaPlayer mia = c.mia;
-        var dim = mia.level().dimension();
+        ServerLevel nivel = (ServerLevel) mia.level();
+        var dim = nivel.dimension();
         String donde = dim == Level.OVERWORLD ? "el Overworld" : dim == Level.NETHER ? "el Nether" : "el End";
-        String lejos = owner.level() == mia.level() ? Math.round(mia.distanceTo(owner)) + " bloques" : "otra dimensión";
-        return "Estado: vida=" + Math.round(mia.getHealth()) + "/20, ESTÁS EN " + donde + ", modo=" + c.modo + ", tarea=" + (c.tarea == null ? "ninguna" : c.tarea) + ", troncos=" + troncos(mia)
-            + ", mochila=" + inventario(mia) + ", a tu alrededor: " + criaturas(mia) + ", jugador a " + lejos + ".\n"
+        String jugador;
+        if (owner.level() != mia.level()) {
+            jugador = "en otra dimensión";
+        } else {
+            boolean lo = MiaRuta.ver(nivel, mia.getEyePosition(), owner.getEyePosition());
+            jugador = "a " + Math.round(mia.distanceTo(owner)) + " bloques (" + (lo ? "lo ves" : "no lo ves: hay bloques de por medio") + ")";
+        }
+        return "Estado: vida=" + Math.round(mia.getHealth()) + "/20, hambre=" + mia.getFoodData().getFoodLevel()
+            + "/20 (20=llena), armadura=" + mia.getArmorValue() + "/20, ESTÁS EN " + donde
+            + ", luz=" + nivel.getMaxLocalRawBrightness(mia.blockPosition()) + "/15, modo=" + c.modo
+            + ", tarea=" + (c.tarea == null ? "ninguna" : c.tarea) + ", troncos=" + troncos(mia) + ".\n"
+            + "Llevas en la mano: " + nombre(mia.getMainHandItem()) + ". Puesto: " + equipo(mia) + ".\n"
+            + "Mochila: " + inventario(mia) + ".\n"
+            + "Lo que VES ahora (solo lo que tienes a la vista, no lo que está tras paredes o bloques): "
+            + criaturas(mia) + "; troncos de árbol a la vista: " + troncosVisibles(nivel, mia)
+            + ". El jugador está " + jugador + ".\n"
             + "Tu objetivo: " + (mem.objetivo.isBlank() ? "aún ninguno" : mem.objetivo) + "\n"
             + "Recuerdas: " + (mem.notas.isEmpty() ? "nada" : String.join("; ", mem.notas)) + "\n"
             + "Charla reciente: " + String.join(" / ", mem.charla) + "\n"
+            + "Ya te presentaste al jugador: NO vuelvas a saludar ni a presentarte.\n"
             + (c.evento != null ? "Acaba de pasar: " + c.evento + "\n" : "")
             + (mensaje != null ? "El jugador te dice: " + mensaje
-                : "Nadie te habló. Decide tú; habla solo si tienes algo nuevo que decir.");
+                : "Nadie te habló. Decide tú qué hacer; habla solo si tienes algo nuevo que decir.");
     }
 
     private static void aplicar(Companion c, ServerPlayer owner, MiaMemory.Data mem, String mensaje, JsonObject r) {
         MiaMod.LOGGER.info("Mía (IA) respondió: {}", r);
         if (mensaje != null) mem.addCharla("Él: " + mensaje);
         String decir = campo(r, "decir"), accion = campo(r, "accion"),
-            objetivo = campo(r, "objetivo"), recordar = campo(r, "recordar");
+            objetivo = campo(r, "objetivo"), recordar = campo(r, "recordar"),
+            comer = campo(r, "comer"), equipar = campo(r, "equipar");
+        // si nadie le habló no vuelve a saludar
+        if (mensaje == null && normalizar(decir).startsWith("hola")) decir = "";
         if (!decir.isBlank()) {
             mem.addCharla("Tú: " + decir);
             decir(owner, recortar(decir, 300));
@@ -409,7 +825,10 @@ public final class MiaManager {
         if (!objetivo.isBlank()) mem.objetivo = recortar(objetivo, 200);
         if (!recordar.isBlank()) mem.addNota(recortar(recordar, 150));
         memory.save();
-        if (c.mia != null && !accion.isBlank()) ordenar(c, owner, normalizar(accion), mensaje != null);
+        if (c.mia == null) return;
+        if (!equipar.isBlank()) equiparNombre(c.mia, normalizar(equipar));
+        if (!comer.isBlank() && !c.mia.isUsingItem()) comer(c.mia, normalizar(comer));
+        if (!accion.isBlank()) ordenar(c, owner, normalizar(accion), mensaje != null);
     }
 
     private static void ordenar(Companion c, ServerPlayer owner, String accion, boolean delJugador) {
@@ -423,18 +842,23 @@ public final class MiaManager {
                 c.objetivo = null;
                 c.progreso = 0;
                 c.ignorados.clear();
+                c.exploraMeta = null;
+                c.exploraIntentos = 0;
+                limpiarRuta(c);
                 if (delJugador) c.bloqueoHasta = 0;
             }
             case "sigue" -> {
                 if (bloqueada) return;
                 c.tarea = null;
                 c.modo = "follow";
+                limpiarRuta(c);
                 if (delJugador) c.bloqueoHasta = ahora + 3600;
             }
             case "quedate" -> {
                 if (bloqueada) return;
                 c.tarea = null;
                 c.modo = "stay";
+                limpiarRuta(c);
                 if (delJugador) c.bloqueoHasta = ahora + 3600;
             }
             case "libre" -> {
@@ -442,6 +866,7 @@ public final class MiaManager {
                 c.tarea = null;
                 c.modo = "free";
                 c.destino = null;
+                limpiarRuta(c);
                 if (delJugador) c.bloqueoHasta = 0;
             }
             case "inventario" -> decir(owner, "Mochila: " + inventario(c.mia));
@@ -450,6 +875,18 @@ public final class MiaManager {
     }
 
     // ---------- utilidades ----------
+
+    private static String nombre(ItemStack s) {
+        return s.isEmpty() ? "nada" : s.getHoverName().getString();
+    }
+
+    private static String equipo(MiaPlayer mia) {
+        return "casco " + nombre(mia.getItemBySlot(EquipmentSlot.HEAD))
+            + ", peto " + nombre(mia.getItemBySlot(EquipmentSlot.CHEST))
+            + ", pantalones " + nombre(mia.getItemBySlot(EquipmentSlot.LEGS))
+            + ", botas " + nombre(mia.getItemBySlot(EquipmentSlot.FEET))
+            + ", mano secundaria " + nombre(mia.getItemBySlot(EquipmentSlot.OFFHAND));
+    }
 
     private static String inventario(MiaPlayer mia) {
         StringBuilder sb = new StringBuilder();
@@ -463,12 +900,15 @@ public final class MiaManager {
         return sb.length() == 0 ? "vacía" : sb.toString();
     }
 
+    /** Criaturas que ve: con línea de visión libre, o pegadas a ella. */
     private static String criaturas(MiaPlayer mia) {
+        ServerLevel nivel = (ServerLevel) mia.level();
         Map<String, Integer> cuenta = new TreeMap<>();
-        for (Mob m : mia.level().getEntitiesOfClass(Mob.class, mia.getBoundingBox().inflate(16))) {
+        for (Mob m : nivel.getEntitiesOfClass(Mob.class, mia.getBoundingBox().inflate(16))) {
+            if (mia.distanceTo(m) >= 3.0F && !veMob(nivel, mia, m)) continue;
             cuenta.merge(m.getType().getDescription().getString() + (m instanceof Enemy ? " (hostil)" : ""), 1, Integer::sum);
         }
-        if (cuenta.isEmpty()) return "nada especial";
+        if (cuenta.isEmpty()) return "ninguna criatura";
         List<String> partes = new ArrayList<>();
         cuenta.forEach((k, v) -> partes.add(v + " " + k));
         return String.join(", ", partes.subList(0, Math.min(6, partes.size())));

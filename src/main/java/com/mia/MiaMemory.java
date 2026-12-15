@@ -19,6 +19,8 @@ public final class MiaMemory {
         public String objetivo = "";
         public List<String> notas = new ArrayList<>();
         public List<String> charla = new ArrayList<>();
+        public boolean presentada = false; // ya se presentó al jugador: no repite el saludo
+        public int muertes = 0;
 
         public void addNota(String n) {
             notas.add(n);
