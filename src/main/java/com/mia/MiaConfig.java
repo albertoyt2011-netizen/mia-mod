@@ -1,0 +1,33 @@
+package com.mia;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** Se guarda en config/mia.json (equivale a las variables y secretos del servidor de Bedrock). */
+public final class MiaConfig {
+    public String proveedor = "gemini";                 // "gemini" o "groq"
+    public String modelo = "gemini-3.5-flash-lite";     // con groq: "openai/gpt-oss-20b"
+    public String modeloRespaldo = "gemini-3.1-flash-lite";
+    public String clave = "";                           // tu API key
+    public int pensarCadaSegundos = 40;                 // 0 = solo responde cuando le hablas
+
+    public static MiaConfig load() {
+        Path ruta = FabricLoader.getInstance().getConfigDir().resolve("mia.json");
+        Gson gson = new GsonBuilder().setPrettyPrinting().create();
+        MiaConfig c = new MiaConfig();
+        try {
+            if (Files.exists(ruta)) {
+                MiaConfig leido = gson.fromJson(Files.readString(ruta), MiaConfig.class);
+                if (leido != null) c = leido;
+            }
+            Files.writeString(ruta, gson.toJson(c));
+        } catch (Exception e) {
+            MiaMod.LOGGER.warn("No pude leer/escribir config/mia.json", e);
+        }
+        return c;
+    }
+}

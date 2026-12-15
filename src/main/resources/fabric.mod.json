@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "mia",
+  "version": "${version}",
+  "name": "Mía",
+  "description": "Mía: una compañera con IA que vive en tu mundo como un jugador más.",
+  "authors": ["Tú"],
+  "license": "All-Rights-Reserved",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.mia.MiaMod"]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
