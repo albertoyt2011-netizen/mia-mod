@@ -14,7 +14,6 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.item.ItemStack;
@@ -175,7 +174,6 @@ public final class MiaManager {
         if (d > 2.6) mia.caminarHacia(foe.position(), true);
         if (d <= 3.0 && mia.getAttackStrengthScale(0.5F) >= 1.0F) {
             mia.attack(foe);
-            mia.swing(InteractionHand.MAIN_HAND);
         }
         return true;
     }
