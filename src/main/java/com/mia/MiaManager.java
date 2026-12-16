@@ -86,6 +86,8 @@ public final class MiaManager {
         String pendiente, evento;
         int muertaTicks;
         Mob enemigo;
+        long retoHasta;                    // esperando que confirmes el PvP
+        boolean aMuerte;
         Entity blanco;                     // a quién apunta con el arco
         BlockPos estorbo;                  // bloque que está quitando para abrirse paso
         String tarea;                      // null | madera
@@ -317,6 +319,7 @@ public final class MiaManager {
             if (c.mia == null) continue;
             try {
                 turno(srv, owner, c, ahora);
+                c.mia.noMirarEndermans();
             } catch (Exception e) {
                 MiaMod.LOGGER.warn("Mía (turno)", e);
             }
@@ -345,7 +348,7 @@ public final class MiaManager {
             MiaExtra.pvp(c, owner, ahora);
         } else if (MiaArco.disparar(c, mia, owner, ahora)) {
             // apuntando con el arco
-        } else if (combatir(c, mia, ahora)) { // defenderse va antes que todo
+        } else if (combatir(c, mia, owner, ahora)) { // defenderse va antes que todo
             // el escudo y la comida los gestiona combatir()
         } else if (owner.containerMenu instanceof MiaMenu) { // el jugador mira su interfaz: se queda quieta y lo mira
             if (mia.isUsingItem() && mia.getUseItem().is(Items.SHIELD)) mia.stopUsingItem();
@@ -578,10 +581,10 @@ public final class MiaManager {
     }
 
     /** Reflejo: se cubre de proyectiles y pelea contra monstruos que ve (o que tiene pegados). */
-    private static boolean combatir(Companion c, MiaPlayer mia, long ahora) {
+    private static boolean combatir(Companion c, MiaPlayer mia, ServerPlayer owner, long ahora) {
         Mob foe = c.enemigo;
         if (foe == null || !foe.isAlive() || foe.level() != mia.level() || mia.distanceTo(foe) > 16 || ahora % 5 == 0) {
-            foe = buscarEnemigo(mia, 6.0);
+            foe = buscarEnemigo(mia, owner, 6.0);
             if (foe == null) foe = tirador(mia);
             c.enemigo = foe;
         }
@@ -626,10 +629,20 @@ public final class MiaManager {
         return true;
     }
 
-    private static Mob buscarEnemigo(MiaPlayer mia, double radio) {
+    /** ¿Hay motivo para pelear con él? A los neutrales los deja en paz si no atacan. */
+    static boolean amenaza(Mob m, MiaPlayer mia, ServerPlayer owner) {
+        if (!(m instanceof Enemy) || !m.isAlive()) return false;
+        if (m.getTarget() == mia || m.getTarget() == owner) return true;
+        String t = BuiltInRegistries.ENTITY_TYPE.getKey(m.getType()).getPath();
+        if (t.equals("enderman") || t.equals("zombified_piglin") || t.equals("piglin")) return false;
+        if (t.equals("spider") || t.equals("cave_spider")) return m.level().getMaxLocalRawBrightness(m.blockPosition()) <= 11;
+        return true;
+    }
+
+    private static Mob buscarEnemigo(MiaPlayer mia, ServerPlayer owner, double radio) {
         ServerLevel nivel = (ServerLevel) mia.level();
         List<Mob> lista = nivel.getEntitiesOfClass(Mob.class, mia.getBoundingBox().inflate(radio),
-            m -> m instanceof Enemy && m.isAlive() && (mia.distanceTo(m) < 3.0F || veMob(nivel, mia, m)));
+            m -> amenaza(m, mia, owner) && (mia.distanceTo(m) < 3.0F || veMob(nivel, mia, m)));
         return lista.stream().min(Comparator.comparingDouble(m -> m.distanceToSqr(mia))).orElse(null);
     }
 
@@ -715,13 +728,13 @@ public final class MiaManager {
     private static void comportamiento(Companion c, MiaPlayer mia, ServerPlayer owner, long ahora) {
         Vec3 o = owner.position();
         boolean mismoNivel = owner.level() == mia.level();
-        if (!mismoNivel || mia.distanceTo(owner) > 40) {
+        if (!"stay".equals(c.modo) && (!mismoNivel || mia.distanceTo(owner) > 40)) {
             mia.teleportTo((ServerLevel) owner.level(), o.x, o.y, o.z, Set.of(), mia.getYRot(), mia.getXRot(), false);
             limpiarRuta(c);
             return;
         }
         double d = Math.hypot(o.x - mia.getX(), o.z - mia.getZ());
-        if (c.atasco >= 6 && d > 10) { // no hay manera de llegar: se teletransporta con el jugador
+        if (c.atasco >= 6 && d > 10 && !"stay".equals(c.modo)) { // no hay manera de llegar: se teletransporta con el jugador
             mia.teleportTo((ServerLevel) owner.level(), o.x, o.y, o.z, Set.of(), mia.getYRot(), mia.getXRot(), false);
             limpiarRuta(c);
             return;
@@ -1063,6 +1076,7 @@ public final class MiaManager {
             + "Lo que VES ahora (solo lo que tienes a la vista, no lo que está tras paredes o bloques): "
             + criaturas(mia) + "; troncos de árbol a la vista: " + troncosVisibles(nivel, mia)
             + ". El jugador está " + jugador + ".\n"
+            + (nivel.dimension() == Level.END ? "Cristales del End que detectas: " + MiaArco.cristales(mia) + ".\n" : "")
             + "Terreno: " + MiaPuente.entorno(mia) + ".\n"
             + "Veces que has muerto: " + mem.muertes + "\n"
             + "Tu objetivo: " + (mem.objetivo.isBlank() ? "aún ninguno" : mem.objetivo) + "\n"

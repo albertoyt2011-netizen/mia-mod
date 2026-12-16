@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
@@ -43,6 +44,7 @@ final class MiaExtra {
         MiaPlayer mia = c.mia;
         if (PARAR.matcher(texto).find()) {
             c.pvp = false;
+            c.retoHasta = 0;
             c.tarea = null;
             c.obra = null;
             c.derribo = null;
@@ -50,19 +52,22 @@ final class MiaExtra {
             MiaManager.decir(owner, "Vale, paro.");
             return true;
         }
+        long ya = mia.level().getServer().getTickCount();
+        if (c.retoHasta > ya && texto.matches("(si|vale|venga|dale|claro|acepto)[!. ]*")) {
+            c.retoHasta = 0;
+            empezarPvp(c, owner);
+            return true;
+        }
         if (PVP.matcher(texto).find()) {
-            if (owner.isCreative() || owner.isSpectator()) {
-                MiaManager.decir(owner, "Ponte en supervivencia, así no puedo hacerte nada.");
+            String pega = pega(mia, owner);
+            if (pega != null) {
+                MiaManager.decir(owner, pega);
             } else {
-                c.pvp = true;
-                c.pvpDesde = 0;
-                c.golpes = 0;
-                c.fallidos = 0;
-                c.vientoHasta = 0;
-                c.tarea = null;
-                c.obra = null;
-                MiaManager.limpiarRuta(c);
-                MiaManager.decir(owner, "¡En guardia! Dime \"para\" cuando quieras terminar.");
+                c.aMuerte = texto.contains("a muerte");
+                c.retoHasta = ya + 400;
+                MiaManager.decir(owner, "Tengo " + Math.round(mia.getHealth()) + " de vida y tú " + Math.round(owner.getHealth())
+                    + (c.aMuerte ? ". A muerte puedes perder tus cosas." : ". Sería amistoso: paro antes de matar.")
+                    + " ¿Seguro? Escribe \"mia si\".");
             }
             return true;
         }
@@ -113,6 +118,30 @@ final class MiaExtra {
             return true;
         }
         return false;
+    }
+
+    /** Motivo para no pelear ahora, o null si le parece bien. */
+    private static String pega(MiaPlayer mia, ServerPlayer owner) {
+        if (owner.isCreative() || owner.isSpectator()) return "Ponte en supervivencia, así no puedo hacerte nada.";
+        if (owner.level() != mia.level()) return "Ni siquiera estamos en la misma dimensión.";
+        if (mia.getHealth() <= 12) return "Ahora no, estoy herida. Déjame recuperarme.";
+        if (owner.getHealth() <= 10) return "Ahora no, tienes poca vida.";
+        if (!mia.level().getEntitiesOfClass(Mob.class, mia.getBoundingBox().inflate(12),
+                m -> MiaManager.amenaza(m, mia, owner)).isEmpty()) return "¿Con monstruos encima? Primero ellos.";
+        if (!MiaPuente.entorno(mia).startsWith("sin")) return "Aquí no, hay una caída peligrosa. Vamos a un sitio llano.";
+        return null;
+    }
+
+    private static void empezarPvp(MiaManager.Companion c, ServerPlayer owner) {
+        c.pvp = true;
+        c.pvpDesde = 0;
+        c.golpes = 0;
+        c.fallidos = 0;
+        c.vientoHasta = 0;
+        c.tarea = null;
+        c.obra = null;
+        MiaManager.limpiarRuta(c);
+        MiaManager.decir(owner, "¡En guardia! Dime \"mia para\" cuando quieras terminar.");
     }
 
     // ---------- derribar e ir a la base ----------
@@ -212,10 +241,22 @@ final class MiaExtra {
     static void pvp(MiaManager.Companion c, ServerPlayer owner, long ahora) {
         MiaPlayer mia = c.mia;
         ServerLevel nivel = (ServerLevel) mia.level();
-        if (!owner.isAlive() || owner.isCreative() || owner.isSpectator() || owner.level() != nivel
-                || mia.distanceTo(owner) > 40) {
+        if (!owner.isAlive() || owner.isCreative() || owner.isSpectator()) {
             c.pvp = false;
             MiaManager.decir(owner, "Se acabó la pelea.");
+            return;
+        }
+        if (!c.aMuerte && (owner.getHealth() <= 6 || mia.getHealth() <= 6)) {
+            c.pvp = false;
+            if (mia.isUsingItem()) mia.stopUsingItem();
+            MiaManager.decir(owner, owner.getHealth() <= 6 ? "Basta, que te mato. Gané yo." : "Vale, me rindo. Ganaste.");
+            return;
+        }
+        // si te alejas te sigue y la pelea continúa
+        if (owner.level() != nivel || mia.distanceTo(owner) > 32) {
+            mia.teleportTo((ServerLevel) owner.level(), owner.getX(), owner.getY(), owner.getZ(),
+                java.util.Set.of(), mia.getYRot(), 0.0F, false);
+            MiaManager.limpiarRuta(c);
             return;
         }
         if (c.pvpDesde == 0) c.pvpDesde = ahora;

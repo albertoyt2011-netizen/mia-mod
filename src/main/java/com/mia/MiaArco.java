@@ -14,12 +14,9 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Comparator;
-import java.util.Set;
 
 /** Arco: cristales del End, el dragón y monstruos a distancia. */
 final class MiaArco {
-    private static final Set<String> NO_DISPARAR = Set.of("enderman", "zombified_piglin", "piglin");
-
     private MiaArco() {}
 
     /** Un tick con el arco. Devuelve true si está apuntando. */
@@ -27,16 +24,20 @@ final class MiaArco {
         ServerLevel nivel = (ServerLevel) mia.level();
         boolean tensando = mia.isUsingItem() && mia.getUseItem().is(Items.BOW);
         if (mia.isUsingItem() && !tensando && !mia.getUseItem().is(Items.SHIELD)) return false; // está comiendo
-        if (ahora % 10 == 0) c.blanco = tieneArco(mia) && tieneFlechas(mia) ? buscarBlanco(mia, nivel) : null;
+        if (ahora % 10 == 0) c.blanco = tieneArco(mia) && tieneFlechas(mia) ? buscarBlanco(mia, owner, nivel) : null;
         Entity b = c.blanco;
-        if (b == null || !b.isAlive() || b.level() != nivel || hayEnemigoCerca(mia, nivel)
-                || !MiaRuta.ver(nivel, mia.getEyePosition(), centro(b)) || estorba(mia, owner, b)) {
+        Vec3 punto = b == null || !b.isAlive() || b.level() != nivel ? null : visible(nivel, mia, b);
+        if (punto == null || hayEnemigoCerca(mia, owner, nivel) || estorba(mia, owner, b)) {
             c.blanco = null;
             if (tensando) mia.stopUsingItem(); // baja el arco sin disparar
             return false;
         }
         if (!empunar(mia)) return false;
-        apuntar(mia, b);
+        if (!apuntar(mia, b, punto)) { // no le llega la flecha
+            c.blanco = null;
+            if (tensando) mia.stopUsingItem();
+            return false;
+        }
         if (!tensando) {
             if (mia.isUsingItem()) mia.stopUsingItem();
             mia.startUsingItem(InteractionHand.MAIN_HAND);
@@ -74,9 +75,24 @@ final class MiaArco {
         return e.position().add(0, e.getBbHeight() / 2.0, 0);
     }
 
-    private static boolean hayEnemigoCerca(MiaPlayer mia, ServerLevel nivel) {
+    /** Un punto del blanco que se vea (centro, arriba o abajo), o null. */
+    private static Vec3 visible(ServerLevel nivel, MiaPlayer mia, Entity e) {
+        for (double parte : new double[]{0.5, 0.85, 0.2}) {
+            Vec3 p = e.position().add(0, e.getBbHeight() * parte, 0);
+            if (MiaRuta.ver(nivel, mia.getEyePosition(), p)) return p;
+        }
+        return null;
+    }
+
+    /** Todos los cristales cargados alrededor, se vean o no. */
+    static int cristales(MiaPlayer mia) {
+        return mia.level().getEntities(mia, mia.getBoundingBox().inflate(192, 256, 192),
+            e -> e.isAlive() && tipo(e).equals("end_crystal")).size();
+    }
+
+    private static boolean hayEnemigoCerca(MiaPlayer mia, ServerPlayer owner, ServerLevel nivel) {
         return !nivel.getEntitiesOfClass(Mob.class, mia.getBoundingBox().inflate(5),
-            m -> m instanceof Enemy && m.isAlive() && mia.distanceTo(m) < 5).isEmpty();
+            m -> MiaManager.amenaza(m, mia, owner) && mia.distanceTo(m) < 5).isEmpty();
     }
 
     /** true si el jugador está en la línea de tiro. */
@@ -88,43 +104,55 @@ final class MiaArco {
     }
 
     /** Primero los cristales (solo en el End), luego el dragón, luego monstruos. */
-    private static Entity buscarBlanco(MiaPlayer mia, ServerLevel nivel) {
+    private static Entity buscarBlanco(MiaPlayer mia, ServerPlayer owner, ServerLevel nivel) {
         boolean end = nivel.dimension() == Level.END;
-        return nivel.getEntities(mia, mia.getBoundingBox().inflate(end ? 80 : 32), e -> {
+        return nivel.getEntities(mia, mia.getBoundingBox().inflate(end ? 192 : 32, end ? 256 : 32, end ? 192 : 32), e -> {
                 if (!e.isAlive() || mia.distanceTo(e) < 8) return false; // los cristales explotan
                 String t = tipo(e);
                 boolean sirve = (end && (t.equals("end_crystal") || t.equals("ender_dragon")))
-                    || (e instanceof Mob && e instanceof Enemy && !NO_DISPARAR.contains(t) && mia.distanceTo(e) <= 32);
-                return sirve && MiaRuta.ver(nivel, mia.getEyePosition(), centro(e));
+                    || (e instanceof Mob m && MiaManager.amenaza(m, mia, owner) && mia.distanceTo(e) <= 32);
+                Vec3 p = sirve ? visible(nivel, mia, e) : null;
+                return p != null && angulo(mia.getEyePosition(), p) != null;
             }).stream()
             .min(Comparator.<Entity>comparingInt(e -> tipo(e).equals("end_crystal") ? 0 : tipo(e).equals("ender_dragon") ? 1 : 2)
                 .thenComparingDouble(e -> e.distanceToSqr(mia)))
             .orElse(null);
     }
 
-    /** Apunta compensando la caída de la flecha y el movimiento del blanco. */
-    private static void apuntar(MiaPlayer mia, Entity b) {
-        Vec3 ojos = mia.getEyePosition().add(0, -0.1, 0);
-        Vec3 meta = centro(b);
-        double vuelo = meta.distanceTo(ojos) / 2.8;
-        meta = meta.add(b.getDeltaMovement().x * vuelo, 0, b.getDeltaMovement().z * vuelo);
+    /** Inclinación para acertar en 'meta' contando la caída de la flecha, o null si no llega. */
+    private static Double angulo(Vec3 ojos, Vec3 meta) {
         double dx = meta.x - ojos.x, dz = meta.z - ojos.z, dy = meta.y - ojos.y;
         double largo = Math.hypot(dx, dz);
-        double alto = dy, angulo = Math.atan2(alto, largo);
-        for (int i = 0; i < 6; i++) { // simula el tiro y corrige la altura
+        double alto = dy, angulo = Math.atan2(alto, largo), error = 99;
+        for (int i = 0; i < 12; i++) { // simula el tiro y corrige la altura
             double x = 0, y = 0, vx = 3.0 * Math.cos(angulo), vy = 3.0 * Math.sin(angulo);
-            for (int t = 0; t < 100 && x < largo; t++) {
+            for (int t = 0; t < 200 && x + vx < largo; t++) {
                 x += vx;
                 y += vy;
                 vx *= 0.99;
                 vy = vy * 0.99 - 0.05;
             }
-            alto += dy - y;
+            double resto = vx > 0.01 ? (largo - x) / vx : 99;
+            if (resto > 1.5) return null; // se queda corta
+            error = dy - (y + vy * resto);
+            if (Math.abs(error) < 0.5) return angulo;
+            alto += error;
             angulo = Math.atan2(alto, largo);
         }
-        float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0F;
+        return Math.abs(error) < 1.0 ? angulo : null;
+    }
+
+    /** Apunta compensando también el movimiento del blanco. */
+    private static boolean apuntar(MiaPlayer mia, Entity b, Vec3 meta) {
+        Vec3 ojos = mia.getEyePosition().add(0, -0.1, 0);
+        double vuelo = meta.distanceTo(ojos) / 2.8;
+        meta = meta.add(b.getDeltaMovement().x * vuelo, 0, b.getDeltaMovement().z * vuelo);
+        Double a = angulo(ojos, meta);
+        if (a == null) return false;
+        float yaw = (float) Math.toDegrees(Math.atan2(meta.z - ojos.z, meta.x - ojos.x)) - 90.0F;
         mia.setYRot(yaw);
         mia.setYHeadRot(yaw);
-        mia.setXRot((float) -Math.toDegrees(angulo));
+        mia.setXRot((float) -Math.toDegrees(a));
+        return true;
     }
 }

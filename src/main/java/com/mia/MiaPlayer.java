@@ -2,6 +2,9 @@ package com.mia;
 
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.level.GameType;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -25,6 +28,11 @@ public class MiaPlayer extends ServerPlayer {
             this.connection.resetPosition();
             ((ServerLevel) this.level()).getChunkSource().move(this);
         }
+        // sin cliente nadie confirma el cambio de dimensión: se queda invulnerable
+        if (this.isChangingDimension()) {
+            this.hasChangedDimension();
+            this.setGameMode(GameType.SURVIVAL);
+        }
         frenarAlBorde();
         double antesY = this.getY();
         super.tick();
@@ -32,6 +40,19 @@ public class MiaPlayer extends ServerPlayer {
         if (this.onGround() || this.isInWater()) this.caida = 0;
         else if (this.getY() < antesY) this.caida += antesY - this.getY();
         this.fallDistance = this.caida;
+    }
+
+    /** Aparta la vista si está mirando a un enderman tranquilo. */
+    public void noMirarEndermans() {
+        Vec3 ojos = this.getEyePosition();
+        for (Mob m : this.level().getEntitiesOfClass(Mob.class, this.getBoundingBox().inflate(64),
+                m -> BuiltInRegistries.ENTITY_TYPE.getKey(m.getType()).getPath().equals("enderman"))) {
+            Vec3 hacia = m.getEyePosition().subtract(ojos).normalize();
+            if (m.getTarget() != this && this.getViewVector(1.0F).dot(hacia) > 0.97) {
+                this.setXRot(hacia.y < -0.5 ? -60.0F : 70.0F);
+                return;
+            }
+        }
     }
 
     /** Está saltando un hueco a propósito. */
