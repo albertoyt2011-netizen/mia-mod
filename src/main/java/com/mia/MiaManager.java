@@ -128,6 +128,16 @@ public final class MiaManager {
         long exploraHasta;
         int exploraIntentos;
         long recogerHasta;
+        // buscar materias primas (MiaRecursos)
+        MiaRecursos.Fuente fuente;          // qué bloque busca y cuánto
+        Item falta;                         // objeto para el que busca materiales
+        int meta;                           // cuántos tiene que juntar en total
+        BlockPos veta;                      // bloque que está picando
+        long buscaIni;
+        final Map<Item, Integer> viajes = new HashMap<>();
+        final Set<Item> imposibles = new HashSet<>();
+        Item encargo;                       // objeto que le pidieron fabricar
+        int cantidad = 1;
     }
 
     private static final int META_TRONCOS = 16;
@@ -287,6 +297,7 @@ public final class MiaManager {
         if ("derribar".equals(c.tarea)) return "derribando";
         if ("ir_base".equals(c.tarea)) return "yendo a su base";
         if ("madera".equals(c.tarea)) return "talando árboles";
+        if ("buscar".equals(c.tarea)) return "buscando materiales";
         if ("construir".equals(c.tarea) && c.obra != null) return "construyendo (faltan " + c.obra.size() + ")";
         return switch (c.modo) {
             case "stay" -> "esperando aquí";
@@ -794,6 +805,7 @@ public final class MiaManager {
 
     private static void hacerTarea(Companion c, MiaPlayer mia, ServerPlayer owner, long ahora) {
         if ("madera".equals(c.tarea)) talar(c, mia, owner, ahora);
+        else if ("buscar".equals(c.tarea)) MiaRecursos.buscar(c, owner, ahora);
         else if ("construir".equals(c.tarea)) {
             if (owner.level() != mia.level()) {
                 c.tarea = null;
@@ -906,12 +918,12 @@ public final class MiaManager {
     }
 
     /** Casilla desde la que, de pie, ve el tronco y llega a picarlo. */
-    private static boolean alcanza(ServerLevel nivel, BlockPos p, Vec3 centro) {
+    static boolean alcanza(ServerLevel nivel, BlockPos p, Vec3 centro) {
         Vec3 ojos = new Vec3(p.getX() + 0.5, p.getY() + 1.62, p.getZ() + 0.5);
         return ojos.distanceToSqr(centro) <= 12.25 && MiaRuta.ver(nivel, ojos, centro);
     }
 
-    private static void explorar(Companion c, MiaPlayer mia, long ahora) {
+    static void explorar(Companion c, MiaPlayer mia, long ahora) {
         BlockPos aqui = mia.blockPosition();
         boolean llego = c.exploraMeta != null
             && Math.abs(aqui.getX() - c.exploraMeta.getX()) + Math.abs(aqui.getZ() - c.exploraMeta.getZ()) <= 3;
@@ -978,7 +990,7 @@ public final class MiaManager {
         return vistos;
     }
 
-    private static ItemEntity dropCercano(ServerLevel nivel, MiaPlayer mia) {
+    static ItemEntity dropCercano(ServerLevel nivel, MiaPlayer mia) {
         List<ItemEntity> l = nivel.getEntitiesOfClass(ItemEntity.class, mia.getBoundingBox().inflate(7), e -> e.isAlive());
         return l.stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(mia))).orElse(null);
     }
