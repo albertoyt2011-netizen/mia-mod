@@ -19,6 +19,8 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
@@ -183,13 +185,43 @@ public final class MiaManager {
         } finally {
             silencio = false;
         }
+        boolean habiaDatos = cargarDatos(srv, mia); // sin esto aparece vacía y al salir se guarda encima, vacía
+        if (mia.isDeadOrDying()) restablecer(mia); // saliste del mundo mientras estaba muerta
         mia.setGameMode(GameType.SURVIVAL);
         mia.teleportTo(nivel, owner.getX() + 1, owner.getY(), owner.getZ(), Set.of(), owner.getYRot(), 0.0F, false);
+        // diagnóstico: qué se cargó de verdad
+        String informe = "[0.4.3] " + mia.getUUID() + " datos guardados: " + (habiaDatos ? "sí" : "NO")
+            + " | mochila: " + inventario(mia);
+        MiaMod.LOGGER.info("Mía al entrar: {}", informe);
+        decir(owner, informe);
         return mia;
     }
 
+    /** Carga lo que se guardó de Mía: mochila, armadura, vida, hambre... */
+    private static boolean cargarDatos(MinecraftServer srv, MiaPlayer mia) {
+        try (ProblemReporter.ScopedCollector errores = new ProblemReporter.ScopedCollector(mia.problemPath(), MiaMod.LOGGER)) {
+            var datos = srv.getPlayerList().loadPlayerData(mia.nameAndId())
+                .map(tag -> TagValueInput.create(errores, mia.registryAccess(), tag));
+            datos.ifPresent(mia::load);
+            return datos.isPresent();
+        }
+    }
+
+    /** Quita los restos de la muerte que quedan guardados. */
+    private static void restablecer(MiaPlayer mia) {
+        mia.setHealth(mia.getMaxHealth());
+        mia.deathTime = 0;
+        mia.removeAllEffects();
+        mia.clearFire();
+        mia.setAirSupply(mia.getMaxAirSupply());
+        mia.fallDistance = 0;
+        mia.getFoodData().setFoodLevel(20);
+    }
+
     private static void quitar(MinecraftServer srv, Companion c) {
-        if (c.mia == null || c.mia.isRemoved()) return;
+        // una Mía muerta ya no está en el mundo, pero sigue en la lista de jugadores
+        if (c.mia == null || !srv.getPlayerList().getPlayers().contains(c.mia)) return;
+        MiaMod.LOGGER.info("Mía al salir: {} | mochila: {}", c.mia.getUUID(), inventario(c.mia));
         silencio = true;
         try {
             srv.getPlayerList().remove(c.mia);
@@ -202,9 +234,6 @@ public final class MiaManager {
 
     private static void reaparecer(MinecraftServer srv, ServerPlayer owner, Companion c) {
         MiaMemory.Data mem = memory.of(owner.getUUID());
-        mem.muertes++;
-        mem.addSuceso("moriste en " + sitio(c.mia));
-        memory.save();
         MiaObras.soltar(c);
         c.obra = null;
         c.derribo = null;
@@ -214,13 +243,24 @@ public final class MiaManager {
         c.mia.setPos(owner.position());
         quitar(srv, c);
         c.mia = aparecer(srv, owner);
+        restablecer(c.mia);
+        c.muertaTicks = 0;
         c.tarea = null;
         c.objetivo = null;
         c.enemigo = null;
         limpiarRuta(c);
-        c.evento = "acabas de morir (ya van " + mem.muertes + " veces) y has reaparecido junto al jugador, sin tus cosas. "
+        c.evento = "acabas de morir (ya van " + mem.muertes + " veces) y has reaparecido junto al jugador"
+            + (c.mia.getInventory().isEmpty() ? ", sin tus cosas. " : ", con tus cosas. ")
             + "Ya os conocéis: no te presentes ni saludes de nuevo.";
         c.ultimoPensar = srv.getTickCount() - config.pensarCadaSegundos * 20L + 100; // piensa en unos 5 segundos
+    }
+
+    private static void anotarMuerte(ServerPlayer owner, Companion c) {
+        MiaMemory.Data mem = memory.of(owner.getUUID());
+        mem.muertes++;
+        mem.addSuceso("moriste en " + sitio(c.mia));
+        memory.save();
+        decir(owner, "¡Me han matado! Estaba en " + sitio(c.mia) + ". Ahora vuelvo.");
     }
 
     // ---------- interfaz (clic derecho) ----------
@@ -282,12 +322,15 @@ public final class MiaManager {
 
     private static void turno(MinecraftServer srv, ServerPlayer owner, Companion c, long ahora) {
         MiaPlayer mia = c.mia;
-        if (mia.isRemoved()) {
-            COMPANIONS.remove(owner.getUUID());
+        // la muerte se mira antes que isRemoved(): el juego retira el cuerpo a los 20 ticks
+        if (mia.isDeadOrDying()) {
+            if (++c.muertaTicks == 1) anotarMuerte(owner, c);
+            if (c.muertaTicks >= 60) reaparecer(srv, owner, c);
             return;
         }
-        if (mia.isDeadOrDying()) {
-            if (++c.muertaTicks == 60) reaparecer(srv, owner, c);
+        if (mia.isRemoved()) {
+            quitar(srv, c);
+            COMPANIONS.remove(owner.getUUID());
             return;
         }
         c.muertaTicks = 0;
@@ -993,6 +1036,7 @@ public final class MiaManager {
             + "Lo que VES ahora (solo lo que tienes a la vista, no lo que está tras paredes o bloques): "
             + criaturas(mia) + "; troncos de árbol a la vista: " + troncosVisibles(nivel, mia)
             + ". El jugador está " + jugador + ".\n"
+            + "Veces que has muerto: " + mem.muertes + "\n"
             + "Tu objetivo: " + (mem.objetivo.isBlank() ? "aún ninguno" : mem.objetivo) + "\n"
             + "Tu posición: " + sitio(mia) + ". Jugador: " + sitio(owner) + ".\n"
             + "Lugares guardados: " + (mem.lugares.isEmpty() ? "ninguno" : mem.lugares.toString()) + "\n"
