@@ -166,11 +166,12 @@ public final class MiaRuta {
     private static boolean libre(ServerLevel nivel, BlockPos p) {
         if (!nivel.hasChunkAt(p)) return false;
         BlockState s = nivel.getBlockState(p);
-        return s.getCollisionShape(nivel, p).isEmpty() && !peligro(s) && !nivel.getFluidState(p).is(FluidTags.LAVA);
+        // las puertas de madera cuentan como paso: las abre al llegar
+        return (s.is(BlockTags.WOODEN_DOORS) || s.getCollisionShape(nivel, p).isEmpty()) && !peligro(s) && !nivel.getFluidState(p).is(FluidTags.LAVA);
     }
 
     /** Casilla donde cabe de pie (cuerpo libre, suelo firme o agua) y sin peligros. */
-    private static boolean sePuedeEstar(ServerLevel nivel, BlockPos p) {
+    static boolean sePuedeEstar(ServerLevel nivel, BlockPos p) {
         if (!libre(nivel, p) || !libre(nivel, p.above())) return false;
         BlockPos suelo = p.below();
         if (!nivel.hasChunkAt(suelo)) return false;

@@ -34,7 +34,8 @@ final class MiaExtra {
     private static final Pattern PARAR = Pattern.compile("^(ya )?(para|basta|alto|paz|detente)( ya| por favor)?[!. ]*$|deja de (pelear|construir|borrar)|no (quiero )?(pelear|pvp)");
     private static final Pattern PVP = Pattern.compile("\\bpvp\\b|\\bduelo\\b|atacame|(pelea|lucha|peleemos|luchemos)( conmigo| contra mi)");
     private static final Pattern BORRAR = Pattern.compile("\\b(borra|quita|destruye|derriba|elimina|demuele)\\b.*\\b(base|construccion|construiste|construido)\\b");
-    private static final Pattern IR = Pattern.compile("\\b(ve|vete|vuelve|regresa|vamos)\\b.*\\bbase\\b");
+    private static final Pattern IR = Pattern.compile(
+        "\\b(ve|vete|vayas|ir|vuelve|regresa|vamos|entra|entrate|entres|entrar|metete|metas|meter|meterte)\\b.*\\b(base|casa|cabana|refugio)\\b");
     private static final Pattern HACER = Pattern.compile("\\b(establece|construye|haz|pon|crea|monta)\\b.*\\bbase\\b");
 
     private MiaExtra() {}
@@ -88,13 +89,13 @@ final class MiaExtra {
             MiaManager.decir(owner, "Voy a quitarla. Solo toco lo que puse yo.");
             return true;
         }
-        if (IR.matcher(texto).find()) {
-            if (mem.base.isEmpty()) {
-                MiaManager.decir(owner, "Todavía no tengo base.");
+        if (IR.matcher(texto).find() && !texto.matches(".*\\b(no|haz|hacer|constru\\w*)\\b.*")) {
+            if (irCasa(c, mem)) {
+                c.pvp = false;
+                c.bloqueoHasta = ya + 3600;
+                MiaManager.decir(owner, "Voy para dentro.");
             } else {
-                c.tarea = "ir_base";
-                MiaManager.limpiarRuta(c);
-                MiaManager.decir(owner, "Voy a la base.");
+                MiaManager.decir(owner, "No encuentro ninguna casa mía en la que entrar.");
             }
             return true;
         }
@@ -184,18 +185,65 @@ final class MiaExtra {
         return BuiltInRegistries.BLOCK.getKey(nivel.getBlockState(pos).getBlock()).getPath();
     }
 
+    /** Busca un sitio bajo techo dentro de lo que construyó y manda a Mía allí. */
+    static boolean irCasa(MiaManager.Companion c, MiaMemory.Data mem) {
+        ServerLevel nivel = (ServerLevel) c.mia.level();
+        var lista = !mem.bloquesBase.isEmpty() ? mem.bloquesBase : mem.bloquesObra;
+        String dim = nivel.dimension().toString();
+        ArrayList<BlockPos> bloques = new ArrayList<>();
+        BlockPos ultimo = null;
+        for (int i = lista.size() - 1; i >= 0; i--) { // la obra más reciente
+            String[] p = lista.get(i).split(" ", 5);
+            if (!p[4].equals(dim)) continue;
+            BlockPos b = new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
+            if (ultimo == null) ultimo = b;
+            if (b.distSqr(ultimo) <= 24 * 24) bloques.add(b);
+        }
+        if (ultimo == null) return false;
+        int x0 = ultimo.getX(), x1 = x0, y0 = ultimo.getY(), z0 = ultimo.getZ(), z1 = z0;
+        for (BlockPos b : bloques) {
+            x0 = Math.min(x0, b.getX());
+            x1 = Math.max(x1, b.getX());
+            y0 = Math.min(y0, b.getY());
+            z0 = Math.min(z0, b.getZ());
+            z1 = Math.max(z1, b.getZ());
+        }
+        BlockPos medio = new BlockPos((x0 + x1) / 2, y0, (z0 + z1) / 2);
+        BlockPos mejor = null;
+        for (BlockPos p : BlockPos.betweenClosed(x0 + 1, y0, z0 + 1, x1 - 1, y0 + 2, z1 - 1)) {
+            if (!MiaRuta.sePuedeEstar(nivel, p) || !conTecho(nivel, p)) continue;
+            if (mejor == null || p.distSqr(medio) < mejor.distSqr(medio)) mejor = p.immutable();
+        }
+        if (mejor == null) return false;
+        c.casaMeta = mejor;
+        c.tarea = "ir_base";
+        c.obraIntento = 0;
+        MiaManager.limpiarRuta(c);
+        return true;
+    }
+
+    private static boolean conTecho(ServerLevel nivel, BlockPos p) {
+        for (int i = 2; i <= 12; i++) {
+            BlockPos a = p.above(i);
+            if (!nivel.getBlockState(a).getCollisionShape(nivel, a).isEmpty()) return true;
+        }
+        return false;
+    }
+
     static void irBase(MiaManager.Companion c, MiaMemory.Data mem, long ahora) {
         MiaPlayer mia = c.mia;
-        String[] p = mem.base.split(" ", 4);
-        if (p.length < 4 || !p[3].equals(mia.level().dimension().toString())) {
-            MiaManager.terminarTarea(c, "tu base no está en esta dimensión");
+        BlockPos casa = c.casaMeta;
+        if (casa == null) {
+            c.tarea = null;
             return;
         }
-        BlockPos base = new BlockPos(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
-        if (MiaManager.navegar(c, mia, ahora, base, q -> q.distSqr(base) <= 16, true) == MiaManager.LLEGO) {
+        if (c.obraIntento == 0) c.obraIntento = ahora;
+        if (MiaManager.navegar(c, mia, ahora, casa, q -> q.distSqr(casa) <= 1, true) == MiaManager.LLEGO) {
             c.tarea = null;
             c.modo = "stay";
             MiaManager.limpiarRuta(c);
+        } else if (ahora - c.obraIntento > 600) { // 30 s sin conseguirlo
+            MiaManager.terminarTarea(c, "no has conseguido entrar en tu casa: no encuentras la entrada");
         }
     }
 

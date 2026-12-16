@@ -28,6 +28,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.SimpleMenuProvider;
@@ -86,6 +87,7 @@ public final class MiaManager {
         String pendiente, evento;
         int muertaTicks;
         Mob enemigo;
+        BlockPos casaMeta;                 // dónde ponerse dentro de su casa
         long retoHasta;                    // esperando que confirmes el PvP
         boolean aMuerte;
         Entity blanco;                     // a quién apunta con el arco
@@ -694,6 +696,7 @@ public final class MiaManager {
         }
         if (c.rutaIdx >= c.ruta.size()) return SIN_RUTA; // el camino parcial se acabó y no llegó
 
+        abrirPuerta(nivel, mia, c.ruta.get(c.rutaIdx));
         BlockPos wp = c.ruta.get(c.rutaIdx);
         Vec3 centro = Vec3.atBottomCenterOf(wp);
         if (Math.hypot(centro.x - mia.getX(), centro.z - mia.getZ()) < 0.5 && Math.abs(mia.getY() - wp.getY()) < 1.3) {
@@ -711,6 +714,13 @@ public final class MiaManager {
             if (correr && mia.onGround() && rectaLarga(c, antes)) mia.setJumping(true); // corre saltando
         }
         return EN_CAMINO;
+    }
+
+    private static void abrirPuerta(ServerLevel nivel, MiaPlayer mia, BlockPos p) {
+        var s = nivel.getBlockState(p);
+        if (!s.is(BlockTags.WOODEN_DOORS) || s.getValue(DoorBlock.OPEN) || p.distSqr(mia.blockPosition()) > 4) return;
+        ((DoorBlock) s.getBlock()).setOpen(mia, nivel, s, p, true);
+        mia.brazo(InteractionHand.MAIN_HAND);
     }
 
     /** ¿Los próximos 4 pasos van en línea recta y a la misma altura? */
@@ -1176,6 +1186,10 @@ public final class MiaManager {
                 c.destino = null;
                 limpiarRuta(c);
                 if (delJugador) c.bloqueoHasta = 0;
+            }
+            case "casa" -> {
+                if (bloqueada) return;
+                if (MiaExtra.irCasa(c, memory.of(owner.getUUID())) && delJugador) c.bloqueoHasta = ahora + 3600;
             }
             case "inventario" -> decir(owner, "Mochila: " + inventario(c.mia));
             default -> { /* "nada" u otra cosa: sigue como está */ }
