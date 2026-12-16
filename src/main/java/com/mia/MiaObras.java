@@ -8,6 +8,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Prediction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.BlockItem;
@@ -45,7 +46,7 @@ final class MiaObras {
             c.grieta = pos.immutable();
         }
         c.ultimoPico = ahora;
-        if (ahora % 5 == 0) mia.swing(InteractionHand.MAIN_HAND);
+        if (ahora % 5 == 0) mia.brazo(InteractionHand.MAIN_HAND);
         c.progreso += nivel.getBlockState(pos).getDestroyProgress(mia, nivel, pos);
         if (c.progreso >= 1.0F) {
             soltar(c);
@@ -143,7 +144,7 @@ final class MiaObras {
                 mia.setShiftKeyDown(false);
             }
             if (!nivel.getBlockState(pos).canBeReplaced()) {
-                mia.swing(mano);
+                mia.brazo(mano);
                 return true;
             }
         }
@@ -267,7 +268,7 @@ final class MiaObras {
         if (!mia.getItemInHand(mano).is(b.item())) {
             if (gratis) {
                 ItemStack viejo = mia.getItemInHand(mano).copy();
-                if (!viejo.isEmpty() && !mia.getInventory().add(viejo)) mia.drop(viejo, false);
+                if (!viejo.isEmpty() && !mia.getInventory().add(viejo)) mia.drop(viejo, false, Prediction.SERVER_ONLY);
                 mia.setItemSlot(hueco, new ItemStack(b.item()));
             } else {
                 int j = conseguir(mia, b.item());

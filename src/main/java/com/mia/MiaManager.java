@@ -565,7 +565,7 @@ public final class MiaManager {
                 mia.setJumping(true); // sin escudo busca el golpe crítico
             } else if (conEscudo || mia.getDeltaMovement().y < 0 || mia.isInWater()) {
                 mia.attack(foe);
-                mia.swing(InteractionHand.MAIN_HAND);
+                mia.brazo(InteractionHand.MAIN_HAND);
             }
             return true;
         }

@@ -144,7 +144,7 @@ final class MiaExtra {
         // si ya no es el bloque que ella puso, no lo toca
         if (id(nivel, pos).equals(p[3])) {
             mia.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(pos));
-            mia.swing(InteractionHand.MAIN_HAND);
+            mia.brazo(InteractionHand.MAIN_HAND);
             nivel.destroyBlock(pos, !gratis);
         }
         c.derribo.remove(0);
@@ -190,7 +190,7 @@ final class MiaExtra {
         if (lista) {
             mia.setXRot(90.0F);
             mia.gameMode.useItem(mia, mia.level(), mia.getMainHandItem(), InteractionHand.MAIN_HAND);
-            mia.swing(InteractionHand.MAIN_HAND);
+            mia.brazo(InteractionHand.MAIN_HAND);
         }
         MiaObras.cambiar(mia, EquipmentSlot.MAINHAND, j);
         return lista;
@@ -205,7 +205,7 @@ final class MiaExtra {
         else if (!cubierto && ++c.fallidos == 5 && c.golpes == 0) {
             MiaManager.decir(owner, "(v0.4.1: te golpeo pero el juego no te quita vida. Revisa que el PvP esté activado y que no estemos en el mismo equipo.)");
         }
-        mia.swing(InteractionHand.MAIN_HAND);
+        mia.brazo(InteractionHand.MAIN_HAND);
         mia.caida = 0;
     }
 

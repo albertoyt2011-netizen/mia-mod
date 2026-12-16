@@ -6,6 +6,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.Vec3;
 
 /** Mía: un jugador de verdad (sin cliente) al que el mod mueve y le da órdenes. */
@@ -30,6 +31,11 @@ public class MiaPlayer extends ServerPlayer {
         if (this.onGround() || this.isInWater()) this.caida = 0;
         else if (this.getY() < antesY) this.caida += antesY - this.getY();
         this.fallDistance = this.caida;
+    }
+
+    /** Mueve el brazo (en 26.3 hay que indicar la animación del objeto que lleva). */
+    public void brazo(InteractionHand mano) {
+        this.swing(mano, this.getItemInHand(mano).getAttackAnimation(), false);
     }
 
     public void parar() {
