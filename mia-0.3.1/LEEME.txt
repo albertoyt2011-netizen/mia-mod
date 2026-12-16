@@ -1,0 +1,44 @@
+MÍA PARA JAVA - Minecraft 26.3 (Fabric)  v0.3.1
+================================================
+
+QUÉ INCLUYE ESTA VERSIÓN
+  - Mía aparece junto a ti como un jugador (sin cliente) con tu skin.
+  - Modos: sigue / quédate / libre (pasea). Pelea sola contra monstruos cercanos.
+  - Habla con la IA (Gemini o Groq): escribe en el chat  ia hola   (o  mía ...)
+  - Tala árboles (con grietas visibles), come, se equipa; clic derecho abre su menú.
+  - Mano secundaria: escudo y tótem (tienes que dárselos), antorchas y bloques.
+  - Se cubre de flechas y golpes; saca el tótem si un golpe puede matarla.
+  - Construye lo que le pidas: "mía construye una cabaña aquí delante".
+  - Corre saltando, salta huecos de 1-2 bloques y hace golpes críticos.
+  - config/mia.json -> "materialesGratis": true (false = gasta sus bloques).
+  - Tala árboles (con grietas visibles), come, se equipa; clic derecho abre su menú.
+  - Mano secundaria: escudo y tótem (tienes que dárselos), antorchas y bloques.
+  - Se cubre de flechas y golpes; saca el tótem si un golpe puede matarla.
+  - Construye lo que le pidas: "mía construye una cabaña aquí delante".
+  - Corre saltando, salta huecos de 1-2 bloques y hace golpes críticos.
+  - config/mia.json -> "materialesGratis": true (false = gasta sus bloques).
+  - Aún NO: minar piedra, fabricar (salvo tablones), cofres, dormir, arco.
+
+OBTENER EL .JAR SIN INSTALAR NADA (GitHub lo compila por ti)
+  1) Crea una cuenta gratis en github.com y un repositorio nuevo (botón "New").
+  2) Descomprime este zip. En el repositorio: "uploading an existing file"
+     y arrastra TODO el contenido de la carpeta (incluida la carpeta .github).
+     Pulsa "Commit changes".
+  3) Pestaña "Actions": espera a que "Compilar Mia" termine (2-4 minutos).
+     - Marca verde: entra en esa ejecución, baja "mia-mod" (al final) y
+       descomprime: ahí está mia-0.3.1.jar
+     - Marca roja: abre la ejecución, copia el texto del error y envíamelo.
+
+INSTALAR
+  - Pon mia-0.3.1.jar y Fabric API (26.3) en la carpeta mods
+    (mundo individual: la de tu cliente de Fabric; servidor: la del servidor).
+  - Abre el juego una vez: se crea config/mia.json. Pon tu clave:
+        "proveedor": "gemini"  (o "groq")
+        "modelo": "gemini-3.5-flash-lite"   (groq: "openai/gpt-oss-20b")
+        "clave": "TU_API_KEY"
+  - Reinicia y entra al mundo. Mía aparece a los ~3 segundos.
+
+SKIN
+  - Copia Mia_Skin_ResourcePack.zip a la carpeta resourcepacks y actívalo.
+  - Reemplaza las skins por defecto; los jugadores sin skin propia
+    (modo offline) también se verán como Mía.
