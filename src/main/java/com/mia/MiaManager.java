@@ -25,6 +25,11 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
@@ -81,6 +86,8 @@ public final class MiaManager {
         String pendiente, evento;
         int muertaTicks;
         Mob enemigo;
+        Entity blanco;                     // a quién apunta con el arco
+        BlockPos estorbo;                  // bloque que está quitando para abrirse paso
         String tarea;                      // null | madera
         BlockPos objetivo;
         float progreso;
@@ -189,11 +196,7 @@ public final class MiaManager {
         if (mia.isDeadOrDying()) restablecer(mia); // saliste del mundo mientras estaba muerta
         mia.setGameMode(GameType.SURVIVAL);
         mia.teleportTo(nivel, owner.getX() + 1, owner.getY(), owner.getZ(), Set.of(), owner.getYRot(), 0.0F, false);
-        // diagnóstico: qué se cargó de verdad
-        String informe = "[0.4.3] " + mia.getUUID() + " datos guardados: " + (habiaDatos ? "sí" : "NO")
-            + " | mochila: " + inventario(mia);
-        MiaMod.LOGGER.info("Mía al entrar: {}", informe);
-        decir(owner, informe);
+        MiaMod.LOGGER.info("Mía al entrar: datos guardados {} | mochila: {}", habiaDatos, inventario(mia));
         return mia;
     }
 
@@ -340,6 +343,8 @@ public final class MiaManager {
 
         if (c.pvp) {
             MiaExtra.pvp(c, owner, ahora);
+        } else if (MiaArco.disparar(c, mia, owner, ahora)) {
+            // apuntando con el arco
         } else if (combatir(c, mia, ahora)) { // defenderse va antes que todo
             // el escudo y la comida los gestiona combatir()
         } else if (owner.containerMenu instanceof MiaMenu) { // el jugador mira su interfaz: se queda quieta y lo mira
@@ -599,7 +604,7 @@ public final class MiaManager {
         boolean creeper = BuiltInRegistries.ENTITY_TYPE.getKey(foe.getType()).getPath().equals("creeper");
         boolean listo = mia.getAttackStrengthScale(0.5F) >= 1.0F;
 
-        if (d <= 3.0 && listo) { // baja el escudo, golpea y en el siguiente tick se vuelve a cubrir
+        if (d <= 3.0 && listo && veMob((ServerLevel) mia.level(), mia, foe)) { // baja el escudo, golpea y en el siguiente tick se vuelve a cubrir
             if (mia.isUsingItem()) mia.stopUsingItem();
             if (mia.getMainHandItem().is(Items.SHIELD)) equiparMano(mia, ARMAS);
             boolean conEscudo = mia.getOffhandItem().is(Items.SHIELD);
@@ -666,6 +671,10 @@ public final class MiaManager {
             c.rutaIdx = 0;
             c.rutaIni = aqui;
         }
+        // sin camino por el suelo: hace un puente (solo siguiéndote o yendo a la base)
+        boolean puedePuentear = "ir_base".equals(c.tarea) || (c.tarea == null && "follow".equals(c.modo));
+        if (puedePuentear && (c.ruta == null || c.rutaIdx >= c.ruta.size())
+                && MiaPuente.puente(mia, hint, config.materialesGratis)) return EN_CAMINO;
         if (c.ruta == null) {
             mia.caminarRuta(Vec3.atBottomCenterOf(hint), correr);
             return SIN_RUTA;
@@ -818,11 +827,29 @@ public final class MiaManager {
             }
         }
 
+        if (c.estorbo != null) { // está picando algo que le cierra el paso
+            Vec3 e = Vec3.atCenterOf(c.estorbo);
+            if (nivel.getBlockState(c.estorbo).isAir() || mia.getEyePosition().distanceToSqr(e) > 20) {
+                c.estorbo = null;
+            } else {
+                mia.lookAt(EntityAnchorArgument.Anchor.EYES, e);
+                if (MiaObras.picar(c, nivel, c.estorbo, ahora)) c.estorbo = null;
+                return;
+            }
+        }
+
         BlockPos pos = c.objetivo;
         Vec3 centro = Vec3.atCenterOf(pos);
         Vec3 ojos = mia.getEyePosition();
         if (ojos.distanceToSqr(centro) <= 16.0 && MiaRuta.ver(nivel, ojos, centro)) {
             mia.lookAt(EntityAnchorArgument.Anchor.EYES, centro);
+            // si hay algo en medio (hojas, hierba...), primero quita eso
+            BlockHitResult golpe = nivel.clip(new ClipContext(ojos, centro,
+                ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mia));
+            if (golpe.getType() != HitResult.Type.MISS && !golpe.getBlockPos().equals(pos)) {
+                MiaObras.picar(c, nivel, golpe.getBlockPos(), ahora);
+                return;
+            }
             if (MiaObras.picar(c, nivel, pos, ahora)) {
                 c.objetivo = null;
                 c.recogerHasta = ahora + 80;
@@ -833,7 +860,8 @@ public final class MiaManager {
         int r = navegar(c, mia, ahora, pos, p -> alcanza(nivel, p, centro), false);
         if (r == SIN_RUTA || c.atasco >= 4) {
             c.atasco = 0;
-            if (!cortarHojas(mia, nivel) && ++c.intentosArbol > 3) { // no hay manera de llegar a ese tronco
+            c.estorbo = buscarEstorbo(mia, nivel);
+            if (c.estorbo == null && ++c.intentosArbol > 3) { // no hay manera de llegar a ese tronco
                 c.ignorados.add(pos);
                 c.objetivo = null;
                 limpiarRuta(c);
@@ -874,17 +902,16 @@ public final class MiaManager {
             false);
     }
 
-    /** Si algo le estorba en el camino y son hojas, las corta. */
-    private static boolean cortarHojas(MiaPlayer mia, ServerLevel nivel) {
+    /** Hojas o tierra que le cierran el paso, para picarlas. */
+    private static BlockPos buscarEstorbo(MiaPlayer mia, ServerLevel nivel) {
         Vec3 dir = mia.getLookAngle();
         for (int dy = 0; dy <= 1; dy++) {
             BlockPos p = BlockPos.containing(mia.getX() + dir.x * 0.9, mia.getY() + dy, mia.getZ() + dir.z * 0.9);
-            if (nivel.getBlockState(p).is(BlockTags.LEAVES)) {
-                mia.gameMode.destroyBlock(p);
-                return true;
-            }
+            var estado = nivel.getBlockState(p);
+            // solo terreno natural: así no rompe tus construcciones
+            if (estado.is(BlockTags.LEAVES) || estado.is(Blocks.DIRT) || estado.is(Blocks.GRASS_BLOCK)) return p;
         }
-        return false;
+        return null;
     }
 
     /** El tronco más cercano de los que tiene a la vista (sin bloques sólidos en medio). */
@@ -1036,6 +1063,7 @@ public final class MiaManager {
             + "Lo que VES ahora (solo lo que tienes a la vista, no lo que está tras paredes o bloques): "
             + criaturas(mia) + "; troncos de árbol a la vista: " + troncosVisibles(nivel, mia)
             + ". El jugador está " + jugador + ".\n"
+            + "Terreno: " + MiaPuente.entorno(mia) + ".\n"
             + "Veces que has muerto: " + mem.muertes + "\n"
             + "Tu objetivo: " + (mem.objetivo.isBlank() ? "aún ninguno" : mem.objetivo) + "\n"
             + "Tu posición: " + sitio(mia) + ". Jugador: " + sitio(owner) + ".\n"

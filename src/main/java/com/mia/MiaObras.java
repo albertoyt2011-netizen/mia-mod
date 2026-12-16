@@ -127,7 +127,7 @@ final class MiaObras {
     // ---------- colocar ----------
 
     /** Coloca el bloque de esa mano apoyándose en un bloque vecino, como un jugador. */
-    private static boolean colocar(MiaPlayer mia, BlockPos pos, InteractionHand mano) {
+    static boolean colocar(MiaPlayer mia, BlockPos pos, InteractionHand mano) {
         ServerLevel nivel = (ServerLevel) mia.level();
         if (!nivel.getBlockState(pos).canBeReplaced()) return false;
         for (Direction d : new Direction[]{Direction.DOWN, Direction.NORTH, Direction.SOUTH,

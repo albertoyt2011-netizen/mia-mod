@@ -25,12 +25,31 @@ public class MiaPlayer extends ServerPlayer {
             this.connection.resetPosition();
             ((ServerLevel) this.level()).getChunkSource().move(this);
         }
+        frenarAlBorde();
         double antesY = this.getY();
         super.tick();
         this.doTick();
         if (this.onGround() || this.isInWater()) this.caida = 0;
         else if (this.getY() < antesY) this.caida += antesY - this.getY();
         this.fallDistance = this.caida;
+    }
+
+    /** Está saltando un hueco a propósito. */
+    private boolean saltando;
+
+    /** No camina hacia una caída peligrosa: se agacha y se para en el borde. */
+    private void frenarAlBorde() {
+        if (this.saltando || this.zza == 0 || !this.onGround() || this.isInWater()) return;
+        double rad = Math.toRadians(this.getYRot()), paso = this.zza > 0 ? 0.6 : -0.6;
+        BlockPos delante = BlockPos.containing(this.getX() - Math.sin(rad) * paso, this.getY(),
+            this.getZ() + Math.cos(rad) * paso);
+        if (!this.level().getBlockState(delante).getCollisionShape(this.level(), delante).isEmpty()) return;
+        if (!MiaPuente.caida(this.level(), delante)) return;
+        this.zza = 0;
+        this.setJumping(false);
+        this.setSprinting(false);
+        this.setShiftKeyDown(true);
+        this.setDeltaMovement(0, this.getDeltaMovement().y, 0);
     }
 
     /** Mueve el brazo (en 26.3 hay que indicar la animación del objeto que lleva). */
@@ -43,6 +62,8 @@ public class MiaPlayer extends ServerPlayer {
         this.zza = 0;
         this.setSprinting(false);
         this.setJumping(false);
+        this.setShiftKeyDown(false);
+        this.saltando = false;
     }
 
     /** Camina en línea recta hacia un punto (salta si choca con un bloque). */
@@ -61,6 +82,7 @@ public class MiaPlayer extends ServerPlayer {
     /** Salta un hueco: avanza hasta el borde y salta (con carrera si el hueco es de 2). */
     public void saltarHueco(Vec3 destino, boolean correr) {
         mirarYAvanzar(destino, correr);
+        this.saltando = true;
         double dx = destino.x - this.getX(), dz = destino.z - this.getZ();
         double d = Math.hypot(dx, dz);
         if (d < 0.3) {
