@@ -15,6 +15,8 @@ public final class MiaConfig {
     public String clave = "";                           // tu API key
     public int pensarCadaSegundos = 25;                 // cada cuánto decide Gemini por su cuenta; 0 = solo cuando le hablas
 
+    public boolean materialesGratis = true;             // true: construye sin gastar bloques; false: usa su mochila
+
     public static MiaConfig load() {
         Path ruta = FabricLoader.getInstance().getConfigDir().resolve("mia.json");
         Gson gson = new GsonBuilder().setPrettyPrinting().create();

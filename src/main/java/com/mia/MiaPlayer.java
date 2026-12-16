@@ -1,6 +1,7 @@
 package com.mia;
 
 import com.mojang.authlib.GameProfile;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -13,6 +14,9 @@ public class MiaPlayer extends ServerPlayer {
         super(server, level, profile, info);
     }
 
+    /** Altura caída: sin cliente el juego no la cuenta, y sin ella no hay críticos ni golpe de mazo. */
+    double caida;
+
     @Override
     public void tick() {
         MinecraftServer server = this.level().getServer();
@@ -20,8 +24,12 @@ public class MiaPlayer extends ServerPlayer {
             this.connection.resetPosition();
             ((ServerLevel) this.level()).getChunkSource().move(this);
         }
+        double antesY = this.getY();
         super.tick();
         this.doTick();
+        if (this.onGround() || this.isInWater()) this.caida = 0;
+        else if (this.getY() < antesY) this.caida += antesY - this.getY();
+        this.fallDistance = this.caida;
     }
 
     public void parar() {
@@ -42,6 +50,20 @@ public class MiaPlayer extends ServerPlayer {
         mirarYAvanzar(destino, correr);
         boolean subir = destino.y - this.getY() > 0.6;
         this.setJumping((this.onGround() && (subir || this.horizontalCollision)) || this.isInWater());
+    }
+
+    /** Salta un hueco: avanza hasta el borde y salta (con carrera si el hueco es de 2). */
+    public void saltarHueco(Vec3 destino, boolean correr) {
+        mirarYAvanzar(destino, correr);
+        double dx = destino.x - this.getX(), dz = destino.z - this.getZ();
+        double d = Math.hypot(dx, dz);
+        if (d < 0.3) {
+            this.zza = 0;
+            return;
+        }
+        BlockPos delante = BlockPos.containing(this.getX() + dx / d * 0.45, this.getY() - 0.5, this.getZ() + dz / d * 0.45);
+        boolean borde = this.level().getBlockState(delante).getCollisionShape(this.level(), delante).isEmpty();
+        this.setJumping(this.onGround() && (borde || this.horizontalCollision));
     }
 
     private void mirarYAvanzar(Vec3 destino, boolean correr) {

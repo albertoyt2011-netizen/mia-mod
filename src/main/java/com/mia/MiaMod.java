@@ -11,6 +11,6 @@ public class MiaMod implements ModInitializer {
     @Override
     public void onInitialize() {
         MiaManager.init();
-        LOGGER.info("Mía 0.2 cargada.");
+        LOGGER.info("Mía 0.4.1 cargada.");
     }
 }

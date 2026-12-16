@@ -106,6 +106,22 @@ public final class MiaRuta {
                     }
                     break; // en cada columna solo cuenta la primera altura válida
                 }
+                // parkour: saltar un hueco de 1 o 2 bloques
+                for (int largo = 2; largo <= 3; largo++) {
+                    BlockPos medio = a.pos.offset(d[0] * (largo - 1), 0, d[1] * (largo - 1));
+                    if (!libre(nivel, a.pos.above(2)) || !esHueco(nivel, medio)) break;
+                    for (int dy = 0; dy >= -1; dy--) {
+                        BlockPos t = a.pos.offset(d[0] * largo, dy, d[1] * largo);
+                        if (!sePuedeEstar(nivel, t) || !libre(nivel, t.above(dy == 0 ? 2 : 3))) continue;
+                        double g = a.g + largo + 1.5;
+                        if (g < costo.getOrDefault(t.asLong(), Double.MAX_VALUE)) {
+                            costo.put(t.asLong(), g);
+                            padre.put(t.asLong(), a.pos);
+                            abierta.add(new Nodo(t, g, g + distancia(t, hint)));
+                        }
+                        break;
+                    }
+                }
             }
         }
         return mejor.equals(ini) ? null : reconstruir(padre, mejor, ini);
@@ -133,6 +149,16 @@ public final class MiaRuta {
             for (int yy = t.getY() + 2; yy <= desde.getY() + 1; yy++) {
                 if (!libre(nivel, new BlockPos(t.getX(), yy, t.getZ()))) return false;
             }
+        }
+        return true;
+    }
+
+    /** Columna sin suelo por la que se puede pasar saltando (nunca sobre lava). */
+    private static boolean esHueco(ServerLevel nivel, BlockPos p) {
+        if (!libre(nivel, p) || !libre(nivel, p.above()) || !libre(nivel, p.above(2))) return false;
+        if (!libre(nivel, p.below())) return false;
+        for (int i = 2; i <= 6; i++) {
+            if (nivel.getFluidState(p.below(i)).is(FluidTags.LAVA)) return false;
         }
         return true;
     }

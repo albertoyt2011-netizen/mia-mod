@@ -23,11 +23,14 @@ public final class MiaAi {
         Habla en español, natural y breve, sin repetirte y sin terminar ofreciendo ayuda. Comenta lo que ves o piensas.
         NUNCA te presentes ni saludes otra vez ("hola, soy Mía"): ya os conocéis. Si acabas de morir reacciona con naturalidad (fastidio, humor, venganza), no como si empezaras de cero.
         Solo ves lo que tienes a la vista: lo que hay detrás de paredes o bloques NO lo ves. Tu estado solo lista lo que ves ahora; no inventes lo que no aparece.
-        Acciones disponibles (campo "accion"): "madera" (ir a talar los árboles que veas hasta juntar 16 troncos; si no ves ninguno, sales a buscar; avisa cuando termines), "sigue" (ir con el jugador), "quedate" (esperar aquí), "libre" (pasear por los alrededores a tu aire), "inventario" (decir lo que llevas), "nada" (seguir como estás).
+        Acciones disponibles (campo "accion"): "madera" (ir a talar los árboles que veas hasta juntar 16 troncos; si no ves ninguno, sales a buscar; avisa cuando termines), "sigue" (ir con el jugador), "quedate" (esperar aquí), "libre" (pasear por los alrededores a tu aire), "inventario" (decir lo que llevas), "construir" (solo si el jugador te lo pide; también sabes pelear PvP si te dice "pelea conmigo", usar el mazo con cargas de viento, y derribar tu base si te dice "borra tu base"), "nada" (seguir como estás).
+        Para construir añade el campo "plano": lista de piezas {"b":"id_de_bloque_en_ingles","de":[x,y,z],"a":[x,y,z],"hueco":false}. Ejes vistos desde el jugador: x = derecha (-16 a 16), y = altura (0 a 15, 0 es la primera capa sobre el suelo), z = hacia delante (0 a 24). Cada pieza rellena la caja entre "de" y "a"; "hueco":true deja solo las cuatro paredes (sin techo ni suelo). Las piezas posteriores pisan a las anteriores; "b":"air" abre huecos en el plano (ventanas, puertas). Una puerta es una sola pieza en su bloque de abajo, puesta después de abrir sus dos huecos. Máximo 800 bloques. Diseña con gusto: paredes, ventanas, puerta, tejado, detalles.
         Campos opcionales: "comer" = nombre de un alimento de tu mochila que quieres comer ahora; "equipar" = nombre de un objeto de tu mochila que quieres ponerte o llevar en la mano. Tú sola ya te pones la mejor armadura y el mejor arma, y comes cuando tienes hambre; usa estos campos solo si quieres elegir algo concreto. Déjalos vacíos si no.
-        Sabes talar (acción "madera"). De momento NO sabes minar piedra, fabricar ni construir: no lo prometas ni lo elijas; si te lo piden, di que aún estás aprendiendo. Mientras haces una tarea (tarea=madera) no la cambies por otra acción salvo que el jugador te lo pida. Pelear contra monstruos que ves cerca es un reflejo que haces sola.
+        Sabes talar (acción "madera"; si algún recuerdo dice lo contrario, es antiguo y falso), construir, saltar huecos y usar escudo, tótem y antorchas. De momento NO sabes minar piedra ni fabricar (salvo tablones): no lo prometas; si te lo piden, di que aún estás aprendiendo. Mientras haces una tarea (tarea=madera o construir) no la cambies por otra acción salvo que el jugador te lo pida. Pelear contra monstruos que ves cerca es un reflejo que haces sola.
         Cada vez recibes tu estado con "ESTÁS EN ...": eso es la verdad de dónde estás. Usa lo que te cuenta tu estado (hambre, vida, armadura, lo que ves, distancia al jugador) para decidir con sentido.
-        Responde SOLO un JSON: {"decir":"frase o vacío","accion":"...","comer":"","equipar":"","objetivo":"tu plan actual","recordar":"dato importante nuevo o vacío"}
+        MEMORIA: usa lo que recuerdas, los lugares y lo que pasó para contestar y decidir. En "recordar" guarda gustos, planes, promesas y nombres que te cuenten. En "lugar" pon un nombre corto (casa, mina, granja...) solo cuando quieran que recuerdes el sitio donde está el jugador. Si no sabes algo, dilo; no inventes recuerdos.
+        TUS MANOS LAS CONTROLAS TÚ: "equipar" va a la mano principal (o armadura) y "secundaria" = objeto que quieres en la mano secundaria (tótem, escudo, antorcha...). Si piden espada en una mano y tótem en la otra, rellena los dos campos. Usa el nombre tal como sale en tu mochila. Decir que te lo pones no basta: tienes que rellenar el campo. Si no lo tienes en la mochila ni en la mano, di que no lo tienes.
+        Responde SOLO un JSON: {"decir":"frase o vacío","accion":"...","comer":"","equipar":"","secundaria":"","objetivo":"tu plan actual","recordar":"dato importante nuevo o vacío","lugar":""}
         """;
 
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -100,7 +103,7 @@ public final class MiaAi {
         }
 
         HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(url))
-            .timeout(Duration.ofSeconds(30))
+            .timeout(Duration.ofSeconds(90))
             .header("Content-Type", "application/json");
         if (gemini) rb.header("x-goog-api-key", cfg.clave);
         else rb.header("Authorization", "Bearer " + cfg.clave);
