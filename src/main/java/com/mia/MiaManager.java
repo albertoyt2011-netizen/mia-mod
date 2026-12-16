@@ -87,6 +87,8 @@ public final class MiaManager {
         String pendiente, evento;
         int muertaTicks;
         Mob enemigo;
+        final Set<String> faltan = new java.util.LinkedHashSet<>(); // materiales que no tenía
+        String faltaAviso;
         BlockPos casaMeta;                 // dónde ponerse dentro de su casa
         long retoHasta;                    // esperando que confirmes el PvP
         boolean aMuerte;
@@ -343,6 +345,11 @@ public final class MiaManager {
         }
         c.muertaTicks = 0;
         mia.parar();
+        if (c.faltaAviso != null) {
+            decir(owner, "Oye, " + c.faltaAviso.replace("has construido", "he construido").replace("pudiste", "pude")
+                .replace("te faltaron", "me faltaron") + ".");
+            c.faltaAviso = null;
+        }
         // si no tiene nada que comer, no se deja morir de hambre del todo
         if (ahora % 100 == 0 && mia.getFoodData().getFoodLevel() < 6 && !tieneComida(mia)) mia.getFoodData().setFoodLevel(6);
 
@@ -689,7 +696,7 @@ public final class MiaManager {
         // sin camino por el suelo: hace un puente (solo siguiéndote o yendo a la base)
         boolean puedePuentear = "ir_base".equals(c.tarea) || (c.tarea == null && "follow".equals(c.modo));
         if (puedePuentear && (c.ruta == null || c.rutaIdx >= c.ruta.size())
-                && MiaPuente.puente(mia, hint, config.materialesGratis)) return EN_CAMINO;
+                && MiaPuente.puente(mia, hint, config.materialesInfinitos)) return EN_CAMINO;
         if (c.ruta == null) {
             mia.caminarRuta(Vec3.atBottomCenterOf(hint), correr);
             return SIN_RUTA;
@@ -793,11 +800,11 @@ public final class MiaManager {
                 c.obra = null;
                 limpiarRuta(c);
             } else {
-                MiaObras.construir(c, ahora, config.materialesGratis);
+                MiaObras.construir(c, ahora, config.materialesInfinitos);
                 if (c.tarea == null || ahora % 100 == 0) memory.save();
             }
         } else if ("derribar".equals(c.tarea)) {
-            MiaExtra.derribar(c, memory.of(owner.getUUID()), ahora, config.materialesGratis);
+            MiaExtra.derribar(c, memory.of(owner.getUUID()), ahora, config.materialesInfinitos);
             if (c.tarea == null || ahora % 100 == 0) memory.save();
         } else if ("ir_base".equals(c.tarea)) {
             MiaExtra.irBase(c, memory.of(owner.getUUID()), ahora);
@@ -1127,6 +1134,19 @@ public final class MiaManager {
         if (!equipar.isBlank() || !secundaria.isBlank()) { // que la IA sepa lo que pasó de verdad
             mem.addCharla("(Resultado real: principal = " + nombre(c.mia.getMainHandItem())
                 + ", secundaria = " + nombre(c.mia.getOffhandItem()) + ")");
+            memory.save();
+        }
+        String fabricar = campo(r, "fabricar");
+        if (!fabricar.isBlank() && mensaje != null) {
+            int cantidad = 1;
+            try {
+                cantidad = Integer.parseInt(campo(r, "cantidad"));
+            } catch (NumberFormatException e) {
+                // sin cantidad: una vez
+            }
+            String resultado = MiaCraft.pedir(c.mia, fabricar, cantidad);
+            decir(owner, resultado);
+            mem.addCharla("(Resultado real: " + resultado + ")");
             memory.save();
         }
         if (!comer.isBlank() && !c.mia.isUsingItem()) comer(c.mia, normalizar(comer));

@@ -199,6 +199,7 @@ final class MiaObras {
         for (var en : orden) c.obra.add(new Bloque(en.getKey(), en.getValue(), false));
         c.obraFrente = frente;
         c.obraFallos = 0;
+        c.faltan.clear();
         c.obraIntento = 0;
         return c.obra.size();
     }
@@ -211,23 +212,11 @@ final class MiaObras {
         return null;
     }
 
-    /** Sin materiales gratis: si le faltan tablones pero tiene troncos, fabrica 4. */
+    /** Lo busca en la mochila y, si no lo tiene, intenta fabricarlo. */
     private static int conseguir(MiaPlayer mia, Item item) {
         int j = buscar(mia, item);
-        if (j >= 0) return j;
-        String id = BuiltInRegistries.ITEM.getKey(item).getPath();
-        if (!id.endsWith("_planks")) return -1;
-        String madera = id.substring(0, id.length() - "_planks".length());
-        var inv = mia.getInventory();
-        for (int i = 0; i < 36; i++) {
-            String n = BuiltInRegistries.ITEM.getKey(inv.getItem(i).getItem()).getPath();
-            if (n.equals(madera + "_log") || n.equals(madera + "_stem")) {
-                inv.getItem(i).shrink(1);
-                inv.add(new ItemStack(item, 4));
-                return buscar(mia, item);
-            }
-        }
-        return -1;
+        if (j < 0 && MiaCraft.fabricar(mia, item, 1) > 0) j = buscar(mia, item);
+        return j;
     }
 
     static void construir(MiaManager.Companion c, long ahora, boolean gratis) {
@@ -238,6 +227,10 @@ final class MiaObras {
             String fin = c.obraFallos == 0 ? "has terminado de construir"
                 : "has terminado de construir, pero " + c.obraFallos + " bloques no se pudieron colocar";
             c.obra = null;
+            if (!c.faltan.isEmpty()) {
+                fin = "has construido lo que pudiste, pero te faltaron materiales: " + String.join(", ", c.faltan);
+                c.faltaAviso = fin;
+            }
             MiaManager.terminarTarea(c, fin);
             return;
         }
@@ -272,10 +265,9 @@ final class MiaObras {
                 mia.setItemSlot(hueco, new ItemStack(b.item()));
             } else {
                 int j = conseguir(mia, b.item());
-                if (j < 0) {
-                    String falta = new ItemStack(b.item()).getHoverName().getString();
-                    c.obra = null;
-                    MiaManager.terminarTarea(c, "no puedes seguir construyendo: te falta " + falta);
+                if (j < 0) { // se salta ese bloque y sigue con lo que sí tiene
+                    c.faltan.add(new ItemStack(b.item()).getHoverName().getString());
+                    siguiente(c);
                     return;
                 }
                 cambiar(mia, hueco, j);
