@@ -28,7 +28,9 @@ final class MiaCraft {
     private record Receta(CraftingRecipe datos, ItemStack sale) {}
 
     private final MiaPlayer mia;
-    private final Map<Item, List<Receta>> recetas = new HashMap<>();
+    /** Las recetas se leen una sola vez (antes se releían en cada intento y daba tirones). */
+    private static Object recetasDe;
+    private static final Map<Item, List<Receta>> recetas = new HashMap<>();
     private List<ItemStack> mochila = new ArrayList<>(); // copia: solo se aplica si todo sale bien
     private int intentos = 4000;
     private boolean mesaCerca; // hay una mesa de trabajo PUESTA a su alcance
@@ -38,10 +40,15 @@ final class MiaCraft {
         this.mia = mia;
         ServerLevel nivel = (ServerLevel) mia.level();
         var contexto = SlotDisplayContext.fromLevel(nivel);
-        for (RecipeHolder<?> h : nivel.getServer().getRecipeManager().getRecipes()) {
+        var gestor = nivel.getServer().getRecipeManager();
+        if (recetasDe != gestor) {
+        recetas.clear();
+        recetasDe = gestor;
+        for (RecipeHolder<?> h : gestor.getRecipes()) {
             if (!(h.value() instanceof CraftingRecipe r) || r.display().isEmpty()) continue;
             ItemStack sale = r.display().get(0).result().resolveForFirstStack(contexto);
             if (!sale.isEmpty()) recetas.computeIfAbsent(sale.getItem(), k -> new ArrayList<>()).add(new Receta(r, sale));
+        }
         }
         for (int i = 0; i < 36; i++) mochila.add(mia.getInventory().getItem(i).copy());
         this.mesaCerca = hayMesaPuesta(mia);

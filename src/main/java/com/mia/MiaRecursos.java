@@ -286,7 +286,8 @@ final class MiaRecursos {
         }
         if (ahora % 10 == 0 && f.pico()) MiaManager.equiparMano(mia, MiaMinar.PICOS);
 
-        if (c.veta != null && (!f.bloque().test(nivel.getBlockState(c.veta)) || !MiaMinar.puede(mia, nivel, c.veta))) {
+        if (c.veta != null && (!f.bloque().test(nivel.getBlockState(c.veta)) || !MiaMinar.puede(mia, nivel, c.veta)
+                || !MiaSubir.segura(c, nivel, c.veta))) {
             c.veta = null;
         }
         if (c.veta == null && ahora < c.recogerHasta) { // recoge lo que cayó
@@ -315,6 +316,11 @@ final class MiaRecursos {
                 ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mia));
             BlockPos toca = golpe.getType() == HitResult.Type.MISS ? pos : golpe.getBlockPos();
             if (MiaRuta.ver(nivel, ojos, centro)) {
+                if (!toca.equals(pos) && !MiaSubir.segura(c, nivel, toca)) {
+                    c.ignorados.add(pos);
+                    c.veta = null;
+                    return;
+                }
                 if (MiaObras.picar(c, nivel, toca, ahora) && toca.equals(pos)) {
                     c.veta = null;
                     c.recogerHasta = ahora + 60;
@@ -337,7 +343,7 @@ final class MiaRecursos {
         for (BlockPos p : BlockPos.betweenClosed(base.offset(-16, -8, -16), base.offset(16, 8, 16))) {
             BlockState s = nivel.getBlockState(p);
             if (!f.bloque().test(s) || c.ignorados.contains(p) || p.equals(base.below())) continue;
-            if (!MiaMinar.puede(c.mia, nivel, p)) continue;
+            if (!MiaMinar.puede(c.mia, nivel, p) || !MiaSubir.segura(c, nivel, p)) continue;
             lista.add(p.immutable());
         }
         lista.sort(Comparator.comparingDouble(p -> p.distSqr(base)));

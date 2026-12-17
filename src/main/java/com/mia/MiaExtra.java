@@ -49,6 +49,9 @@ final class MiaExtra {
             c.tarea = null;
             c.obra = null;
             c.derribo = null;
+            c.encargo = null;
+            c.veta = null;
+            MiaSubir.olvidar(c);
             MiaManager.limpiarRuta(c);
             MiaManager.decir(owner, "Vale, paro.");
             return true;
@@ -57,6 +60,16 @@ final class MiaExtra {
         if (c.retoHasta > ya && texto.matches("(si|vale|venga|dale|claro|acepto)[!. ]*")) {
             c.retoHasta = 0;
             empezarPvp(c, owner);
+            return true;
+        }
+        if (texto.matches("(sube|subete|sal|salte)( de (ahi|alli)| del (hoyo|agujero|pozo))?[!. ]*")) {
+            int y = mia.blockPosition().getY();
+            int meta = owner.level() == mia.level() && owner.getBlockY() > y ? owner.getBlockY() : y + 5;
+            c.tarea = null;
+            c.encargo = null;
+            c.anclaY = MiaSubir.NADA;
+            MiaSubir.empezar(c, meta);
+            MiaManager.decir(owner, "Voy a subir.");
             return true;
         }
         if (PVP.matcher(texto).find()) {
@@ -280,7 +293,7 @@ final class MiaExtra {
         mia.attack(owner);
         if (owner.getHealth() + owner.getAbsorptionAmount() < antes) c.golpes++;
         else if (!cubierto && ++c.fallidos == 5 && c.golpes == 0) {
-            MiaManager.decir(owner, "(v0.4.1: te golpeo pero el juego no te quita vida. Revisa que el PvP esté activado y que no estemos en el mismo equipo.)");
+            MiaManager.decir(owner, "(te golpeo pero el juego no te quita vida. Revisa que el PvP esté activado y que no estemos en el mismo equipo.)");
         }
         mia.brazo(InteractionHand.MAIN_HAND);
         mia.caida = 0;
@@ -357,7 +370,7 @@ final class MiaExtra {
         }
         if (c.pvpDesde == 0) c.pvpDesde = ahora;
         if (ahora - c.pvpDesde == 200 && c.golpes + c.fallidos == 0) {
-            MiaManager.decir(owner, "(v0.4.1: llevo 10 s sin alcanzarte. Distancia " + Math.round(mia.distanceTo(owner))
+            MiaManager.decir(owner, "(llevo 10 s sin alcanzarte. Distancia " + Math.round(mia.distanceTo(owner))
                 + ", en el suelo: " + (mia.onGround() ? "sí" : "no")
                 + ", en la mano: " + mia.getMainHandItem().getHoverName().getString() + ")");
         }

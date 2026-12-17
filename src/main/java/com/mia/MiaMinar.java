@@ -162,7 +162,8 @@ final class MiaMinar {
         }
         if (c.objetivo != null) {
             BlockState est = mundo.getBlockState(c.objetivo);
-            if (est.isAir() || !vale(est, c.minaQue) || !puede(mia, mundo, c.objetivo)) {
+            if (est.isAir() || !vale(est, c.minaQue) || !puede(mia, mundo, c.objetivo)
+                    || !MiaSubir.segura(c, mundo, c.objetivo)) {
                 c.objetivo = null;
                 c.progreso = 0;
             }
@@ -214,7 +215,12 @@ final class MiaMinar {
             BlockHitResult golpe = mundo.clip(new ClipContext(ojos, centro,
                 ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mia));
             if (golpe.getType() != HitResult.Type.MISS && !golpe.getBlockPos().equals(pos)) {
-                MiaObras.picar(c, mundo, golpe.getBlockPos(), ahora);
+                if (MiaSubir.segura(c, mundo, golpe.getBlockPos())) {
+                    MiaObras.picar(c, mundo, golpe.getBlockPos(), ahora);
+                } else {
+                    c.ignorados.add(pos);
+                    c.objetivo = null;
+                }
                 return;
             }
             if (MiaObras.picar(c, mundo, pos, ahora)) {
@@ -253,9 +259,7 @@ final class MiaMinar {
         for (BlockPos p : BlockPos.betweenClosed(base.offset(-16, -8, -16), base.offset(16, 8, 16))) {
             BlockState s = mundo.getBlockState(p);
             if (!vale(s, c.minaQue) || c.ignorados.contains(p)) continue;
-            // no cava el bloque bajo sus pies ni el que ocupa su cuerpo
-            if (Math.abs(p.getY() - base.getY()) <= 1 && Math.abs(p.getX() - base.getX()) <= 1
-                    && Math.abs(p.getZ() - base.getZ()) <= 1) continue;
+            if (!MiaSubir.segura(c, mundo, p)) continue;
             if (!puede(mia, mundo, p)) continue;
             String sitio = p.getX() + " " + p.getY() + " " + p.getZ() + " ";
             if (c.registro != null && c.registro.stream().anyMatch(t -> t.startsWith(sitio))) continue;
@@ -335,6 +339,14 @@ final class MiaMinar {
         iniciar(c, "piedra", 24);
     }
 
+    /** En la mochila, en las manos o puesto. */
+    private static boolean tiene(MiaPlayer mia, Item item) {
+        for (var hueco : net.minecraft.world.entity.EquipmentSlot.values()) {
+            if (mia.getItemBySlot(hueco).is(item)) return true;
+        }
+        return MiaObras.buscar(mia, item) >= 0;
+    }
+
     /** Intenta fabricar mejores herramientas y armadura con lo que ya tiene en la mochila. */
     private static void mejorarEquipo(MiaPlayer mia) {
         int hechos = 0;
@@ -344,7 +356,8 @@ final class MiaMinar {
         for (Item it : armas) {
             if (hechos >= 2) break;
             boolean espada = it == Items.IRON_SWORD || it == Items.STONE_SWORD;
-            if (MiaObras.buscar(mia, it) >= 0 || (espada && MiaManager.tieneArma(mia))) continue;
+            if (tiene(mia, it) || (espada && MiaManager.tieneArma(mia))) continue;
+            if (it == Items.STONE_PICKAXE && mejorPico(mia) >= 2) continue;
             if (MiaCraft.fabricar(mia, it, 1) > 0) hechos++;
         }
     }

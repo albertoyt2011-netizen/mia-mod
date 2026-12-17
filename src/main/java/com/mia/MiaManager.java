@@ -144,6 +144,12 @@ public final class MiaManager {
         int minaCupo, minados;
         long minaIni, autoEsperaHasta;
         int autoFallos;
+        // subir y no cavar de más (MiaSubir)
+        int anclaY = MiaSubir.NADA, subirY = MiaSubir.NADA;
+        long subirIni, pilarIni;
+        boolean subirAndando;
+        BlockPos pilar;
+        net.minecraft.core.Direction escalera = net.minecraft.core.Direction.NORTH;
     }
 
     private static final int META_TRONCOS = 16;
@@ -277,6 +283,10 @@ public final class MiaManager {
         c.tarea = null;
         c.objetivo = null;
         c.enemigo = null;
+        c.encargo = null;
+        c.veta = null;
+        c.estorbo = null;
+        MiaSubir.olvidar(c);
         limpiarRuta(c);
         c.evento = "acabas de morir (ya van " + mem.muertes + " veces) y has reaparecido junto al jugador"
             + (c.mia.getInventory().isEmpty() ? ", sin tus cosas. " : ", con tus cosas. ")
@@ -304,6 +314,7 @@ public final class MiaManager {
 
     private static String quehace(Companion c) {
         if (c.pvp) return "peleando contigo";
+        if (c.subirY != MiaSubir.NADA) return "saliendo de un hoyo";
         if ("derribar".equals(c.tarea)) return "derribando";
         if ("minar".equals(c.tarea)) return "minando bloques";
         if ("ir_base".equals(c.tarea)) return "yendo a su base";
@@ -400,7 +411,9 @@ public final class MiaManager {
             if (ahora % 5 == 0) MiaObras.manoSecundaria(c, mia);
             if (ahora % 40 == 0 && c.tarea == null) MiaObras.iluminar(c, mia);
             if (!mia.isUsingItem()) { // mientras come se queda quieta
-                if (c.tarea != null) hacerTarea(c, mia, owner, ahora);
+                MiaSubir.vigilar(c, owner, ahora);
+                if (c.subirY != MiaSubir.NADA) MiaSubir.subir(c, owner, ahora);
+                else if (c.tarea != null) hacerTarea(c, mia, owner, ahora);
                 else comportamiento(c, mia, owner, ahora);
             }
         }
@@ -804,22 +817,27 @@ public final class MiaManager {
         double limite = "free".equals(c.modo) ? 96 : 40; // en modo libre puede irse bastante más lejos
         if (!"stay".equals(c.modo) && (!mismoNivel || mia.distanceTo(owner) > limite)) {
             mia.teleportTo((ServerLevel) owner.level(), o.x, o.y, o.z, Set.of(), mia.getYRot(), mia.getXRot(), false);
+            MiaSubir.olvidar(c);
             limpiarRuta(c);
             return;
         }
         double d = Math.hypot(o.x - mia.getX(), o.z - mia.getZ());
         if (c.atasco >= 6 && d > 10 && "follow".equals(c.modo)) { // no hay manera de llegar: se teletransporta con el jugador
             mia.teleportTo((ServerLevel) owner.level(), o.x, o.y, o.z, Set.of(), mia.getYRot(), mia.getXRot(), false);
+            MiaSubir.olvidar(c);
             limpiarRuta(c);
             return;
         }
         switch (c.modo) {
             case "follow" -> {
-                if (d > 4) {
+                double alto = o.y - mia.getY();
+                if (d > 4 || Math.abs(alto) > 2.5) { // también cuenta si estás arriba o abajo
                     BlockPos hint = owner.blockPosition();
-                    navegar(c, mia, ahora, hint,
-                        p -> Math.hypot(p.getX() + 0.5 - o.x, p.getZ() + 0.5 - o.z) <= 3.0 && Math.abs(p.getY() - hint.getY()) <= 3,
+                    int r = navegar(c, mia, ahora, hint,
+                        p -> Math.hypot(p.getX() + 0.5 - o.x, p.getZ() + 0.5 - o.z) <= 3.0 && Math.abs(p.getY() - hint.getY()) <= 2,
                         d > 7 || owner.isSprinting());
+                    // estás más arriba y no hay camino: construye su subida
+                    if (alto > 2.5 && owner.onGround() && (r == SIN_RUTA || c.atasco >= 2)) MiaSubir.empezar(c, hint.getY());
                 } else {
                     limpiarRuta(c);
                     mia.lookAt(EntityAnchorArgument.Anchor.EYES, owner.getEyePosition());
@@ -1199,6 +1217,7 @@ public final class MiaManager {
                 + ", secundaria = " + nombre(c.mia.getOffhandItem()) + ")");
             memory.save();
         }
+        boolean buscandoMaterial = false;
         String fabricar = campo(r, "fabricar");
         if (!fabricar.isBlank() && mensaje != null) {
             int cantidad = 1;
@@ -1214,8 +1233,11 @@ public final class MiaManager {
             if (resultado.startsWith("No pudiste") && quiero != null && c.tarea == null) {
                 c.encargo = quiero;
                 c.cantidad = cantidad;
-                if (MiaRecursos.empezar(c, quiero)) resultado += " Voy a buscar los materiales.";
-                else c.encargo = null;
+                c.viajes.clear(); // cada pedido tuyo empieza de cero
+                if (MiaRecursos.empezar(c, quiero)) {
+                    resultado += " Voy a buscar los materiales.";
+                    buscandoMaterial = true;
+                } else c.encargo = null;
             }
             mem.addCharla("(Resultado real: " + resultado + ")");
             memory.save();
@@ -1237,7 +1259,7 @@ public final class MiaManager {
                     decir(owner, "(No me salió un plano válido, pídemelo otra vez.)");
                 }
             }
-        } else if (!accion.isBlank() && !c.pvp) ordenar(c, owner, normalizar(accion), mensaje != null);
+        } else if (!accion.isBlank() && !c.pvp && !buscandoMaterial) ordenar(c, owner, normalizar(accion), mensaje != null);
     }
 
     /** La IA a veces escribe la acción en español ("talar", "picar piedra"): se acepta igual. */
