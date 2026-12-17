@@ -130,6 +130,7 @@ public final class MiaManager {
         int cazaSin;
         BlockPos aguaPos;
         long aguaTick;
+        long huyeIni, huyeUlt, sinHuir; // huir de un combate perdido
         // explorar y recoger
         BlockPos exploraMeta;
         long exploraHasta;
@@ -656,6 +657,51 @@ public final class MiaManager {
         mia.setJumping(mia.horizontalCollision && mia.onGround());
     }
 
+    private static int contarAmenazas(MiaPlayer mia, ServerPlayer owner, double radio) {
+        return ((ServerLevel) mia.level()).getEntitiesOfClass(Mob.class, mia.getBoundingBox().inflate(radio),
+            x -> amenaza(x, mia, owner)).size();
+    }
+
+    /** Se mueve de lado (cambia cada poco) si el suelo lateral es seguro, sin dejar de mirar al enemigo. */
+    private static void esquivar(MiaPlayer mia, long ahora) {
+        if (!mia.onGround()) return;
+        float lado = ((ahora / 25) % 2 == 0) ? 1.0F : -1.0F;
+        double rad = Math.toRadians(mia.getYRot());
+        for (int i = 0; i < 2; i++, lado = -lado) {
+            BlockPos p = BlockPos.containing(mia.getX() + Math.cos(rad) * 0.9 * lado, mia.getY(),
+                mia.getZ() + Math.sin(rad) * 0.9 * lado);
+            if (!mia.level().getBlockState(p).getCollisionShape(mia.level(), p).isEmpty()) continue; // pared
+            if (MiaPuente.caida(mia.level(), p)) continue; // vacío o lava
+            mia.xxa = 0.9F * lado;
+            return;
+        }
+    }
+
+    /** Huye del combate: come si ya se ha alejado, corre hacia el jugador o, si no puede, lejos del enemigo. */
+    private static boolean huir(Companion c, MiaPlayer mia, ServerPlayer owner, Mob foe, long ahora) {
+        if (ahora < c.sinHuir) return false;
+        if (c.huyeIni == 0 || ahora - c.huyeUlt > 40) c.huyeIni = ahora;
+        c.huyeUlt = ahora;
+        if (ahora - c.huyeIni > 200) { // 10 s corriendo sin resultado: planta cara
+            c.sinHuir = ahora + 300;
+            c.huyeIni = 0;
+            return false;
+        }
+        double d = mia.distanceTo(foe);
+        if (d > 6 && !mia.isUsingItem() && comer(mia, null, true)) return true;
+        if (owner.level() == mia.level() && mia.distanceTo(owner) > 4 && mia.distanceTo(owner) < 48) {
+            BlockPos hint = owner.blockPosition();
+            int r = navegar(c, mia, ahora, hint, p -> p.distSqr(hint) <= 9, true);
+            return r != LLEGO;
+        }
+        if (owner.level() == mia.level() && mia.distanceTo(owner) <= 4) return false; // ya está con él: pelean juntos
+        Vec3 fuera = mia.position().subtract(foe.position());
+        fuera = new Vec3(fuera.x, 0, fuera.z);
+        if (fuera.lengthSqr() < 0.01) return false;
+        mia.caminarHacia(mia.position().add(fuera.normalize().scale(10)), true);
+        return true;
+    }
+
     /** Reflejo: se cubre de proyectiles y pelea contra monstruos que ve (o que tiene pegados). */
     private static boolean combatir(Companion c, MiaPlayer mia, ServerPlayer owner, long ahora) {
         Mob foe = c.enemigo;
@@ -666,9 +712,16 @@ public final class MiaManager {
         }
         Projectile flecha = proyectil(mia);
         if (foe == null && flecha == null) return false;
-        // deja de comer (el escudo en alto se mantiene)
-        if (mia.isUsingItem() && !mia.getUseItem().is(Items.SHIELD)) mia.stopUsingItem();
         boolean peligro = mia.getHealth() <= 6 || ahora < c.peligroHasta;
+        double dFoe = foe == null ? 99.0 : mia.distanceTo(foe);
+        // si está malherida y el enemigo aún está lejos, termina de comer
+        boolean comiendoLejos = peligro && foe != null && dFoe > 5.0 && flecha == null
+            && mia.isUsingItem() && !mia.getUseItem().is(Items.SHIELD);
+        if (mia.isUsingItem() && !mia.getUseItem().is(Items.SHIELD) && !comiendoLejos) mia.stopUsingItem();
+        if (comiendoLejos) {
+            mia.lookAt(EntityAnchorArgument.Anchor.EYES, foe.getEyePosition());
+            return true;
+        }
         if (ahora % 10 == 0) {
             if (!peligro && !mia.isUsingItem()) equiparMano(mia, ARMAS);
             MiaObras.manoSecundaria(c, mia);
@@ -678,6 +731,11 @@ public final class MiaManager {
             cubrirse(mia, true);
             return true;
         }
+        // si va a perder (poca vida sin tótem, o rodeada), huye hacia el jugador o lejos del enemigo
+        boolean conTotem = mia.getOffhandItem().is(Items.TOTEM_OF_UNDYING) || mia.getMainHandItem().is(Items.TOTEM_OF_UNDYING)
+            || MiaObras.buscar(mia, Items.TOTEM_OF_UNDYING) >= 0;
+        boolean rodeada = contarAmenazas(mia, owner, 8.0) >= 3 && mia.getHealth() <= 12;
+        if (((peligro && mia.getHealth() <= 8 && !conTotem) || rodeada) && huir(c, mia, owner, foe, ahora)) return true;
         mia.lookAt(EntityAnchorArgument.Anchor.EYES, foe.getEyePosition());
         if (!peligro && MiaExtra.maza(c, foe, ahora)) return true; // mazo con carga de viento
         double d = mia.distanceTo(foe);
@@ -702,6 +760,8 @@ public final class MiaManager {
             retroceder(mia);
         } else if (d > 2.6) {
             mia.caminarHacia(foe.position(), !mia.isUsingItem());
+        } else if (!listo) {
+            esquivar(mia, ahora); // mientras recarga el golpe, se mueve de lado en vez de quedarse quieta
         }
         return true;
     }
