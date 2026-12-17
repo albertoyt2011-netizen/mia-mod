@@ -123,6 +123,7 @@ public final class MiaManager {
         BlockPos rutaMeta;
         Vec3 ultPos;
         int atasco;
+        int rutaSalto = -1; // índice del punto al que llegó cortando camino
         // explorar y recoger
         BlockPos exploraMeta;
         long exploraHasta;
@@ -750,6 +751,7 @@ public final class MiaManager {
             c.rutaMeta = hint;
             c.ruta = MiaRuta.buscar(nivel, aqui, meta, hint, 2500);
             c.rutaIdx = 0;
+            c.rutaSalto = -1;
             c.rutaIni = aqui;
         }
         // sin camino por el suelo: hace un puente (solo siguiéndote o yendo a la base)
@@ -762,17 +764,31 @@ public final class MiaManager {
         }
         if (c.rutaIdx >= c.ruta.size()) return SIN_RUTA; // el camino parcial se acabó y no llegó
 
+        // atajo: va directo al punto más lejano al que llega en línea recta por terreno llano (sin zigzag)
+        if (mia.onGround() && !mia.isInWater() && c.ruta.get(c.rutaIdx).getY() == aqui.getY()) {
+            int mejor = c.rutaIdx;
+            int tope = Math.min(c.ruta.size() - 1, c.rutaIdx + 8);
+            for (int i = c.rutaIdx + 1; i <= tope; i++) {
+                BlockPos q = c.ruta.get(i);
+                if (q.getY() != aqui.getY() || !MiaRuta.lineaLibre(nivel, mia.position(), q)) break;
+                mejor = i;
+            }
+            if (mejor > c.rutaIdx) {
+                c.rutaIdx = mejor;
+                c.rutaSalto = mejor;
+            }
+        }
         abrirPuerta(nivel, mia, c.ruta.get(c.rutaIdx));
         BlockPos wp = c.ruta.get(c.rutaIdx);
         Vec3 centro = Vec3.atBottomCenterOf(wp);
-        if (Math.hypot(centro.x - mia.getX(), centro.z - mia.getZ()) < 0.5 && Math.abs(mia.getY() - wp.getY()) < 1.3) {
+        if (Math.hypot(centro.x - mia.getX(), centro.z - mia.getZ()) < 0.65 && Math.abs(mia.getY() - wp.getY()) < 1.3) {
             c.rutaIdx++;
             if (c.rutaIdx >= c.ruta.size()) return EN_CAMINO;
             wp = c.ruta.get(c.rutaIdx);
             centro = Vec3.atBottomCenterOf(wp);
         }
         BlockPos antes = c.rutaIdx > 0 ? c.ruta.get(c.rutaIdx - 1) : c.rutaIni;
-        int largo = Math.abs(wp.getX() - antes.getX()) + Math.abs(wp.getZ() - antes.getZ());
+        int largo = c.rutaSalto == c.rutaIdx ? 1 : Math.abs(wp.getX() - antes.getX()) + Math.abs(wp.getZ() - antes.getZ());
         if (largo >= 2) {
             mia.saltarHueco(centro, largo >= 3);
         } else {

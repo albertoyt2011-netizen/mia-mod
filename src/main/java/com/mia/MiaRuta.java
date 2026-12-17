@@ -64,6 +64,29 @@ public final class MiaRuta {
         return true;
     }
 
+    /**
+     * true si puede ir en línea recta (por terreno llano, a la altura de 'hasta') desde 'desde' sin caídas,
+     * obstáculos, agua ni puertas: sirve para cortar camino en vez de ir bloque a bloque.
+     */
+    static boolean lineaLibre(ServerLevel nivel, Vec3 desde, BlockPos hasta) {
+        int y = hasta.getY();
+        double dx = hasta.getX() + 0.5 - desde.x, dz = hasta.getZ() + 0.5 - desde.z;
+        double largo = Math.hypot(dx, dz);
+        if (largo < 0.01) return true;
+        double ux = dx / largo, uz = dz / largo, px = -uz, pz = ux;
+        int pasos = (int) Math.ceil(largo / 0.4);
+        for (int i = 1; i <= pasos; i++) {
+            double t = Math.min(largo, i * 0.4);
+            for (double lado : new double[]{-0.3, 0.0, 0.3}) { // el cuerpo ocupa ~0.6 de ancho
+                BlockPos p = BlockPos.containing(desde.x + ux * t + px * lado, y, desde.z + uz * t + pz * lado);
+                if (!sePuedeEstar(nivel, p) || !nivel.getFluidState(p).isEmpty()
+                        || nivel.getBlockState(p).is(BlockTags.WOODEN_DOORS)
+                        || nivel.getBlockState(p.above()).is(BlockTags.WOODEN_DOORS)) return false;
+            }
+        }
+        return true;
+    }
+
     // ---------- caminos ----------
 
     /**

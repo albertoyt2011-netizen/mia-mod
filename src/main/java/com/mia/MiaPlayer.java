@@ -3,6 +3,7 @@ package com.mia;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.GameType;
 import net.minecraft.server.MinecraftServer;
@@ -98,7 +99,8 @@ public class MiaPlayer extends ServerPlayer {
     /** Camina hacia el siguiente punto de una ruta: además salta si ese punto está más alto. */
     public void caminarRuta(Vec3 destino, boolean correr) {
         mirarYAvanzar(destino, correr);
-        boolean subir = destino.y - this.getY() > 0.6;
+        double cerca = Math.hypot(destino.x - this.getX(), destino.z - this.getZ());
+        boolean subir = destino.y - this.getY() > 0.6 && cerca < 1.8;
         this.setJumping((this.onGround() && (subir || this.horizontalCollision)) || this.isInWater());
     }
 
@@ -117,15 +119,19 @@ public class MiaPlayer extends ServerPlayer {
         this.setJumping(this.onGround() && (borde || this.horizontalCollision));
     }
 
+    /** Gira de forma natural (no de golpe) hacia el destino y avanza; si tiene que dar media vuelta, gira primero. */
     private void mirarYAvanzar(Vec3 destino, boolean correr) {
         double dx = destino.x - this.getX();
         double dz = destino.z - this.getZ();
-        float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0F;
+        float objetivo = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0F;
+        float dif = Mth.wrapDegrees(objetivo - this.getYRot());
+        float yaw = this.getYRot() + Mth.clamp(dif, -45.0F, 45.0F);
         this.setYRot(yaw);
         this.setYHeadRot(yaw);
-        this.setXRot(0.0F);
-        this.zza = 1.0F;
-        this.setSprinting(correr);
+        float xr = this.getXRot();
+        this.setXRot(xr + Mth.clamp(-xr, -20.0F, 20.0F)); // endereza la cabeza poco a poco
+        this.zza = Math.abs(dif) > 75.0F ? 0.0F : 1.0F;
+        this.setSprinting(correr && Math.abs(dif) < 30.0F);
     }
 
     /** Para reaparecer tras morir sin guardar el estado "muerta". */
