@@ -299,9 +299,8 @@ final class MiaRecursos {
             }
         }
         if (c.veta == null) {
-            if (ahora % 10 != 0) return;
-            c.veta = visible(c, nivel, f);
-            if (c.veta == null) {
+            if (ahora % 10 == 0) c.veta = visible(c, nivel, f);
+            if (c.veta == null) { // sigue caminando en cada tick (antes solo 1 de cada 10)
                 if (c.exploraIntentos >= 8) volver(c, owner, false);
                 else MiaManager.explorar(c, mia, ahora);
                 return;

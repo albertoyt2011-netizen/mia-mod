@@ -15,6 +15,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** Consciencia del terreno: no cavar donde no debe y saber salir de un hoyo (camino, columna de bloques o escalera). */
 final class MiaSubir {
@@ -60,14 +61,17 @@ final class MiaSubir {
     static void vigilar(MiaManager.Companion c, ServerPlayer owner, long ahora) {
         if (c.subirY != NADA) return;
         MiaPlayer mia = c.mia;
-        int y = mia.blockPosition().getY();
+        ServerLevel nivel = (ServerLevel) mia.level();
+        BlockPos pies = mia.blockPosition();
+        int y = pies.getY();
         boolean recolecta = "minar".equals(c.tarea) || "buscar".equals(c.tarea) || "madera".equals(c.tarea);
+        if (!mia.onGround()) return;
         if (recolecta) {
-            if (c.anclaY == NADA) {
-                if (mia.onGround()) c.anclaY = y;
-            } else if (y < c.anclaY && ahora % 40 == 0 && mia.onGround()
-                    && !hayCamino((ServerLevel) mia.level(), mia.blockPosition(), c.anclaY)) {
-                empezar(c, c.anclaY); // no puede salir andando: sube antes de seguir
+            if (c.anclaY == NADA) c.anclaY = y;
+            else if (ahora % 40 == 0) {
+                // bajar una cuesta no es estar atrapada: mientras pueda irse andando, ese es su suelo
+                if (!encerrada(nivel, pies)) c.anclaY = y;
+                else if (y < c.anclaY) empezar(c, c.anclaY);
             }
             return;
         }
@@ -75,7 +79,14 @@ final class MiaSubir {
         int ancla = c.anclaY;
         c.anclaY = NADA;
         boolean conElJugador = owner.level() == mia.level() && mia.distanceTo(owner) < 8 && owner.getY() < ancla - 1;
-        if (y < ancla - 1 && !"stay".equals(c.modo) && !conElJugador) empezar(c, ancla);
+        if (y < ancla - 1 && !"stay".equals(c.modo) && !conElJugador && encerrada(nivel, pies)) empezar(c, ancla);
+    }
+
+    /** true si no puede alejarse andando 8 bloques: está en un hoyo. */
+    private static boolean encerrada(ServerLevel nivel, BlockPos pies) {
+        Predicate<BlockPos> lejos = p -> Math.abs(p.getX() - pies.getX()) + Math.abs(p.getZ() - pies.getZ()) >= 8;
+        List<BlockPos> r = MiaRuta.buscar(nivel, pies, lejos, pies.offset(12, 0, 0), 800);
+        return r == null || r.isEmpty() || !lejos.test(r.get(r.size() - 1));
     }
 
     /** ¿Se puede llegar andando y saltando hasta esa altura? */

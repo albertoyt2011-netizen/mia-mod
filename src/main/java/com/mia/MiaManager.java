@@ -14,7 +14,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -147,7 +146,7 @@ public final class MiaManager {
         // subir y no cavar de más (MiaSubir)
         int anclaY = MiaSubir.NADA, subirY = MiaSubir.NADA;
         long subirIni, pilarIni;
-        boolean subirAndando;
+        boolean subirAndando, skinAvisada;
         BlockPos pilar;
         net.minecraft.core.Direction escalera = net.minecraft.core.Direction.NORTH;
     }
@@ -211,11 +210,15 @@ public final class MiaManager {
 
     private static MiaPlayer aparecer(MinecraftServer srv, ServerPlayer owner) {
         String nombre = "Mia";
-        GameProfile perfil = new GameProfile(
+        GameProfile perfil = MiaSkin.perfil(
             UUID.nameUUIDFromBytes(("Mia:" + owner.getUUID()).getBytes(StandardCharsets.UTF_8)), nombre);
-        MiaSkin.aplicar(perfil); // su skin va en el perfil: solo la lleva ella, los demás conservan la suya
         ServerLevel nivel = (ServerLevel) owner.level();
-        MiaPlayer mia = new MiaPlayer(srv, nivel, perfil, ClientInformation.createDefault());
+        // todas las capas de la skin visibles (gorro, chaqueta, mangas): sin cliente vienen apagadas
+        ClientInformation base = ClientInformation.createDefault();
+        ClientInformation info = new ClientInformation(base.language(), base.viewDistance(), base.chatVisibility(),
+            base.chatColors(), 127, base.mainHand(), base.textFilteringEnabled(), base.allowsListing(),
+            base.particleStatus());
+        MiaPlayer mia = new MiaPlayer(srv, nivel, perfil, info);
         mia.setPos(owner.getX(), owner.getY(), owner.getZ());
         silencio = true;
         try {
@@ -354,15 +357,24 @@ public final class MiaManager {
                 continue;
             }
             if (c.mia == null) continue;
-            // la skin puede tardar unos segundos en prepararse: si llega después, se la ponemos y avisamos a todos
-            if (MiaSkin.lista() && !MiaSkin.tiene(c.mia.getGameProfile())) {
-                MiaSkin.aplicar(c.mia.getGameProfile());
+            // si la skin llega tarde, Mía vuelve a entrar ya con ella (conserva sus cosas)
+            if (MiaSkin.lista() && !MiaSkin.tiene(c.mia.getGameProfile()) && !c.mia.isDeadOrDying()) {
                 try {
-                    srv.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(
-                        ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER, c.mia));
+                    MiaObras.soltar(c);
+                    quitar(srv, c);
+                    c.mia = aparecer(srv, owner);
+                    c.enemigo = null;
+                    c.blanco = null;
+                    MiaSubir.olvidar(c);
+                    limpiarRuta(c);
                 } catch (Exception e) {
-                    MiaMod.LOGGER.warn("No pude reenviar el perfil de Mía", e);
+                    MiaMod.LOGGER.error("No pude recargar a Mía con su skin", e);
                 }
+                continue;
+            }
+            if (!c.skinAvisada && !MiaSkin.problema().isEmpty()) {
+                c.skinAvisada = true;
+                decir(owner, "No puedo ponerme mi skin: " + MiaSkin.problema());
             }
             try {
                 turno(srv, owner, c, ahora);
@@ -987,9 +999,11 @@ public final class MiaManager {
             limpiarRuta(c);
         }
         BlockPos meta = c.exploraMeta;
-        navegar(c, mia, ahora, meta,
+        int r = navegar(c, mia, ahora, meta,
             p -> Math.abs(p.getX() - meta.getX()) + Math.abs(p.getZ() - meta.getZ()) <= 2 && Math.abs(p.getY() - meta.getY()) <= 8,
             false);
+        // si por ahí no hay paso, en 1 s prueba otra dirección (antes se quedaba empujando hasta 15 s)
+        if (r == SIN_RUTA || c.atasco >= 3) c.exploraHasta = Math.min(c.exploraHasta, ahora + 20);
     }
 
     /** Hojas o tierra que le cierran el paso, para picarlas. */

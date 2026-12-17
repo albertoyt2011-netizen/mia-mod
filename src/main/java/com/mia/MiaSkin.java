@@ -2,10 +2,14 @@ package com.mia;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.common.collect.ImmutableMultimap;
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
+import com.mojang.authlib.properties.PropertyMap;
 import net.fabricmc.loader.api.FabricLoader;
 
+import javax.imageio.ImageIO;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URI;
@@ -15,7 +19,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.UUID;
 
 /**
@@ -31,24 +37,28 @@ final class MiaSkin {
     private static volatile boolean intentado;
     private static volatile boolean preparando;
 
+    private static volatile String problema = "";
+
     private MiaSkin() {}
 
     /** Prepara la skin una vez (en segundo plano). Si ya hay value/firma en la config, no hace nada. */
     static void preparar(MiaConfig config) {
         valor = config.skinValor == null ? "" : config.skinValor.trim();
         firma = config.skinFirma == null ? "" : config.skinFirma.trim();
-        if (lista() || intentado) return;
+        if (intentado) return;
         intentado = true;
         byte[] png = leerPng();
         if (png == null) {
-            MiaMod.LOGGER.warn("Mía: no encuentro su skin. Copia el PNG de Mía en config/mia_skin.png");
+            if (!lista()) fallo("no encuentro mi PNG: copia la skin en config/mia_skin.png");
             return;
         }
-        String modelo = config.skinModelo == null || config.skinModelo.isBlank() ? "classic" : config.skinModelo.trim();
+        String modelo = modelo(png, config.skinModelo);
+        String huella = huella(png) + ":" + modelo;
+        if (lista() && huella.equals(config.skinHuella)) return; // ya es la de este PNG
         preparando = true;
         Thread hilo = new Thread(() -> {
             try {
-                subir(png, modelo, config);
+                subir(png, modelo, huella, config);
             } finally {
                 preparando = false;
             }
@@ -72,7 +82,38 @@ final class MiaSkin {
         return null;
     }
 
-    private static void subir(byte[] png, String modelo, MiaConfig config) {
+    /** Brazos finos (slim) si la columna sobrante del brazo derecho está vacía. */
+    private static String modelo(byte[] png, String porDefecto) {
+        try {
+            var img = ImageIO.read(new ByteArrayInputStream(png));
+            if (img != null && img.getWidth() == 64 && img.getHeight() == 64) {
+                return (img.getRGB(54, 20) >>> 24) == 0 ? "slim" : "classic";
+            }
+        } catch (Exception e) {
+            MiaMod.LOGGER.warn("Mía: no pude mirar el modelo de la skin", e);
+        }
+        return "slim".equals(porDefecto) ? "slim" : "classic";
+    }
+
+    private static String huella(byte[] png) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(png));
+        } catch (Exception e) {
+            return String.valueOf(png.length);
+        }
+    }
+
+    private static void fallo(String motivo) {
+        problema = motivo;
+        MiaMod.LOGGER.warn("Mía (skin): {}", motivo);
+    }
+
+    /** Motivo por el que no tiene su skin, o "" si no hay problema. */
+    static String problema() {
+        return problema;
+    }
+
+    private static void subir(byte[] png, String modelo, String huella, MiaConfig config) {
         try {
             String boundary = "----MiaBoundary" + UUID.randomUUID().toString().replace("-", "");
             ByteArrayOutputStream partes = new ByteArrayOutputStream();
@@ -87,14 +128,19 @@ final class MiaSkin {
             partes.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
 
             HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
-            HttpRequest req = HttpRequest.newBuilder(URI.create("https://api.mineskin.org/v2/generate"))
+            HttpRequest.Builder peticion = HttpRequest.newBuilder(URI.create("https://api.mineskin.org/v2/generate"))
                 .timeout(Duration.ofSeconds(90))
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .header("User-Agent", "MiaMod/0.7.0")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(partes.toByteArray())).build();
+                .POST(HttpRequest.BodyPublishers.ofByteArray(partes.toByteArray()));
+            String clave = config.mineskinClave == null ? "" : config.mineskinClave.trim();
+            if (!clave.isEmpty()) peticion.header("Authorization", "Bearer " + clave);
+            HttpRequest req = peticion.build();
             HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (res.statusCode() != 200) {
-                MiaMod.LOGGER.warn("Mía: MineSkin respondió {}: {}", res.statusCode(), recorte(res.body()));
+                fallo("MineSkin respondió " + res.statusCode() + (clave.isEmpty()
+                    ? ". Pon tu clave de account.mineskin.org/keys en \"mineskinClave\" de config/mia.json"
+                    : ": " + recorte(res.body())));
                 return;
             }
             JsonObject o = JsonParser.parseString(res.body()).getAsJsonObject();
@@ -105,18 +151,19 @@ final class MiaSkin {
             config.skinValor = v;
             config.skinFirma = f;
             config.skinModelo = modelo;
+            config.skinHuella = huella;
             MiaConfig.save(config);
             MiaMod.LOGGER.info("Mía: skin lista y guardada en config/mia.json");
         } catch (Exception e) {
-            MiaMod.LOGGER.warn("Mía: no pude preparar la skin ({})", e.toString());
+            fallo("no pude preparar la skin (" + e + ")");
         }
     }
 
-    /** Pone la skin en el perfil de Mía (antes de que entre al mundo o para refrescarla). */
-    static void aplicar(GameProfile perfil) {
-        if (perfil == null || !lista()) return;
-        perfil.properties().removeAll("textures");
-        perfil.properties().put("textures", new Property("textures", valor, firma));
+    /** Perfil de Mía con su skin dentro. El perfil no se puede modificar después: se crea ya con ella. */
+    static GameProfile perfil(UUID id, String nombre) {
+        if (!lista()) return new GameProfile(id, nombre);
+        return new GameProfile(id, nombre,
+            new PropertyMap(ImmutableMultimap.of("textures", new Property("textures", valor, firma))));
     }
 
     /** true mientras se está consiguiendo la firma de la skin (tarda unos segundos la primera vez). */

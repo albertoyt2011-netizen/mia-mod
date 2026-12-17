@@ -259,8 +259,6 @@ final class MiaMinar {
         for (BlockPos p : BlockPos.betweenClosed(base.offset(-16, -8, -16), base.offset(16, 8, 16))) {
             BlockState s = mundo.getBlockState(p);
             if (!vale(s, c.minaQue) || c.ignorados.contains(p)) continue;
-            if (!MiaSubir.segura(c, mundo, p)) continue;
-            if (!puede(mia, mundo, p)) continue;
             String sitio = p.getX() + " " + p.getY() + " " + p.getZ() + " ";
             if (c.registro != null && c.registro.stream().anyMatch(t -> t.startsWith(sitio))) continue;
             lista.add(p.immutable());
@@ -268,6 +266,8 @@ final class MiaMinar {
         lista.sort(Comparator.comparingDouble(p -> p.distSqr(base)));
         int n = 0;
         for (BlockPos p : lista) {
+            // lo caro se comprueba solo en los más cercanos, para no frenar el servidor
+            if (!MiaSubir.segura(c, mundo, p) || !puede(mia, mundo, p)) continue;
             if (++n > 70) break;
             if (MiaRuta.ver(mundo, mia.getEyePosition(), Vec3.atCenterOf(p))) return p;
         }
