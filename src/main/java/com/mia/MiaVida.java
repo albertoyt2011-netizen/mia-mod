@@ -6,7 +6,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.util.Mth;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -25,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 /** Cosas de jugador que sobrevive: cazar y cocinar, agua para amortiguar caídas y guardar cosas en cofres. */
 final class MiaVida {
@@ -40,12 +43,67 @@ final class MiaVida {
     /** Se llama en cada tick (es barato: casi todo está limitado por tiempo). */
     static void reflejos(MiaManager.Companion c, MiaPlayer mia, long ahora) {
         caidaConAgua(c, mia, ahora);
+        if (ahora % 20 == 0) eventos(c, mia);
         if (mia.isUsingItem() || c.pvp || c.enemigo != null) return;
         if (ahora % 100 == 0 && c.tarea == null && mia.getFoodData().getFoodLevel() <= 14
                 && comida(mia) < 3 && buscarPresa((ServerLevel) mia.level(), mia) != null) {
             empezarCaza(c, ahora);
         }
         if (ahora % 200 == 50 && c.tarea == null) guardarCosas(mia);
+    }
+
+    // ---------- comportamiento natural ----------
+
+    /** Mientras está con el jugador no lo mira fijamente: gira suave y de vez en cuando mira a otro lado. */
+    static void mirarAlrededor(MiaManager.Companion c, MiaPlayer mia, ServerPlayer owner, long ahora) {
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        if (ahora >= c.mirarProx) {
+            c.mirarProx = ahora + 60 + r.nextInt(120);
+            if (r.nextInt(3) > 0) {
+                c.mirarYaw = r.nextInt(-80, 81);
+                c.mirarPitch = r.nextInt(-15, 16);
+                c.mirarHasta = ahora + 20 + r.nextInt(40);
+            }
+        }
+        Vec3 yo = mia.getEyePosition(), el = owner.getEyePosition();
+        double dx = el.x - yo.x, dz = el.z - yo.z, dy = el.y - yo.y;
+        float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+        float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
+        if (ahora < c.mirarHasta) {
+            yaw += c.mirarYaw;
+            pitch += c.mirarPitch;
+        }
+        float ny = mia.getYRot() + Mth.clamp(Mth.wrapDegrees(yaw - mia.getYRot()), -14.0F, 14.0F);
+        mia.setYRot(ny);
+        mia.setYHeadRot(ny);
+        float xr = mia.getXRot();
+        mia.setXRot(xr + Mth.clamp(Mth.clamp(pitch, -45.0F, 45.0F) - xr, -10.0F, 10.0F));
+    }
+
+    /** Anota cosas que pasan para que la IA las comente por su cuenta (sin esperar a que le hablen). */
+    private static void eventos(MiaManager.Companion c, MiaPlayer mia) {
+        ServerLevel nivel = (ServerLevel) mia.level();
+        String ev = null;
+        boolean llueve = nivel.isRaining();
+        if (llueve && !c.llovia) ev = nivel.isThundering() ? "acaba de empezar una tormenta con rayos" : "acaba de empezar a llover";
+        c.llovia = llueve;
+        if (mia.getHealth() <= 6 && !c.vidaBajaAv) {
+            c.vidaBajaAv = true;
+            if (ev == null) ev = "te queda muy poca vida";
+        } else if (mia.getHealth() >= 14) {
+            c.vidaBajaAv = false;
+        }
+        int raros = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = mia.getInventory().getItem(i);
+            if (s.is(Items.DIAMOND) || s.is(Items.EMERALD) || s.is(Items.NETHERITE_INGOT) || s.is(Items.ANCIENT_DEBRIS)) raros += s.getCount();
+        }
+        if (raros > c.rarosPrev && c.rarosPrev >= 0 && ev == null) ev = "acabas de conseguir un objeto muy valioso (diamante, esmeralda o netherita): ahora llevas " + raros;
+        c.rarosPrev = raros;
+        if (ev != null && c.evento == null && !c.pvp) {
+            c.evento = ev;
+            c.ultimoPensar = 0; // piensa pronto para comentarlo
+        }
     }
 
     // ---------- agua para no morir de una caída ----------

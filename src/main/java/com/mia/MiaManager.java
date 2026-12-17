@@ -131,6 +131,10 @@ public final class MiaManager {
         BlockPos aguaPos;
         long aguaTick;
         long huyeIni, huyeUlt, sinHuir; // huir de un combate perdido
+        long mirarProx, mirarHasta;     // mirar alrededor
+        float mirarYaw, mirarPitch;
+        boolean llovia, vidaBajaAv;     // eventos que comenta
+        int rarosPrev = -1;
         // explorar y recoger
         BlockPos exploraMeta;
         long exploraHasta;
@@ -914,7 +918,7 @@ public final class MiaManager {
                     if (alto > 2.5 && owner.onGround() && (r == SIN_RUTA || c.atasco >= 2)) MiaSubir.empezar(c, hint.getY());
                 } else {
                     limpiarRuta(c);
-                    mia.lookAt(EntityAnchorArgument.Anchor.EYES, owner.getEyePosition());
+                    MiaVida.mirarAlrededor(c, mia, owner, ahora);
                 }
             }
             case "free" -> {
@@ -922,7 +926,7 @@ public final class MiaManager {
                 MiaMinar.progresar(c, mia, owner, ahora);
             }
             default -> { // stay
-                if (d < 10) mia.lookAt(EntityAnchorArgument.Anchor.EYES, owner.getEyePosition());
+                if (d < 10) MiaVida.mirarAlrededor(c, mia, owner, ahora);
             }
         }
     }
