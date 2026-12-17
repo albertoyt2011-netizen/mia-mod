@@ -146,7 +146,7 @@ public final class MiaManager {
         // subir y no cavar de más (MiaSubir)
         int anclaY = MiaSubir.NADA, subirY = MiaSubir.NADA;
         long subirIni, pilarIni;
-        boolean subirAndando, skinAvisada;
+        boolean subirAndando;
         BlockPos pilar;
         net.minecraft.core.Direction escalera = net.minecraft.core.Direction.NORTH;
     }
@@ -174,10 +174,7 @@ public final class MiaManager {
     public static void init() {
         config = MiaConfig.load();
         memory = MiaMemory.load();
-        ServerLifecycleEvents.SERVER_STARTED.register(s -> {
-            server = s;
-            MiaSkin.preparar(config);
-        });
+        ServerLifecycleEvents.SERVER_STARTED.register(s -> server = s);
         ServerLifecycleEvents.SERVER_STOPPING.register(s -> {
             for (Companion c : COMPANIONS.values()) quitar(s, c);
             COMPANIONS.clear();
@@ -210,7 +207,7 @@ public final class MiaManager {
 
     private static MiaPlayer aparecer(MinecraftServer srv, ServerPlayer owner) {
         String nombre = "Mia";
-        GameProfile perfil = MiaSkin.perfil(
+        GameProfile perfil = new GameProfile(
             UUID.nameUUIDFromBytes(("Mia:" + owner.getUUID()).getBytes(StandardCharsets.UTF_8)), nombre);
         ServerLevel nivel = (ServerLevel) owner.level();
         // todas las capas de la skin visibles (gorro, chaqueta, mangas): sin cliente vienen apagadas
@@ -339,7 +336,7 @@ public final class MiaManager {
             if (owner instanceof MiaPlayer) continue;
             Companion c = COMPANIONS.get(owner.getUUID());
             if (c == null) {
-                if (owner.tickCount < 60 || (MiaSkin.preparando() && owner.tickCount < 400)) continue;
+                if (owner.tickCount < 60) continue;
                 c = new Companion();
                 c.ultimoPensar = ahora;
                 COMPANIONS.put(owner.getUUID(), c);
@@ -357,25 +354,6 @@ public final class MiaManager {
                 continue;
             }
             if (c.mia == null) continue;
-            // si la skin llega tarde, Mía vuelve a entrar ya con ella (conserva sus cosas)
-            if (MiaSkin.lista() && !MiaSkin.tiene(c.mia.getGameProfile()) && !c.mia.isDeadOrDying()) {
-                try {
-                    MiaObras.soltar(c);
-                    quitar(srv, c);
-                    c.mia = aparecer(srv, owner);
-                    c.enemigo = null;
-                    c.blanco = null;
-                    MiaSubir.olvidar(c);
-                    limpiarRuta(c);
-                } catch (Exception e) {
-                    MiaMod.LOGGER.error("No pude recargar a Mía con su skin", e);
-                }
-                continue;
-            }
-            if (!c.skinAvisada && !MiaSkin.problema().isEmpty()) {
-                c.skinAvisada = true;
-                decir(owner, "No puedo ponerme mi skin: " + MiaSkin.problema());
-            }
             try {
                 turno(srv, owner, c, ahora);
                 if (!c.mia.noMirarEndermans()) enderezarMirada(c, owner);

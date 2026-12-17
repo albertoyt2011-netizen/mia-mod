@@ -17,13 +17,6 @@ public final class MiaConfig {
 
     public boolean materialesInfinitos = false;         // false: construye gastando los bloques de su mochila
 
-    // Skin de Mía (se rellena solo la primera vez; también puedes pegarla a mano)
-    public String skinValor = "";                       // propiedad "textures" (value) firmada por Mojang
-    public String skinFirma = "";                       // propiedad "textures" (signature)
-    public String skinModelo = "classic";               // "classic" o "slim" (se detecta del PNG)
-    public String mineskinClave = "";                   // clave gratuita de account.mineskin.org/keys
-    public String skinHuella = "";                      // se rellena solo: detecta si cambias el PNG
-
     public static MiaConfig load() {
         Path ruta = FabricLoader.getInstance().getConfigDir().resolve("mia.json");
         Gson gson = new GsonBuilder().setPrettyPrinting().create();
