@@ -17,6 +17,11 @@ public final class MiaConfig {
 
     public boolean materialesInfinitos = false;         // false: construye gastando los bloques de su mochila
 
+    // Skin de Mía (se rellena solo la primera vez; también puedes pegarla a mano)
+    public String skinValor = "";                       // propiedad "textures" (value) firmada por Mojang
+    public String skinFirma = "";                       // propiedad "textures" (signature)
+    public String skinModelo = "classic";               // "classic" o "slim"
+
     public static MiaConfig load() {
         Path ruta = FabricLoader.getInstance().getConfigDir().resolve("mia.json");
         Gson gson = new GsonBuilder().setPrettyPrinting().create();
@@ -31,5 +36,15 @@ public final class MiaConfig {
             MiaMod.LOGGER.warn("No pude leer/escribir config/mia.json", e);
         }
         return c;
+    }
+
+    public static void save(MiaConfig c) {
+        Path ruta = FabricLoader.getInstance().getConfigDir().resolve("mia.json");
+        Gson gson = new GsonBuilder().setPrettyPrinting().create();
+        try {
+            Files.writeString(ruta, gson.toJson(c));
+        } catch (Exception e) {
+            MiaMod.LOGGER.warn("No pude guardar config/mia.json", e);
+        }
     }
 }

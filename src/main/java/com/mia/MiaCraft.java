@@ -49,6 +49,7 @@ final class MiaCraft {
 
     /** Fabrica al menos 'cantidad' con lo que lleva. Las recetas grandes exigen una mesa de trabajo puesta. */
     static int fabricar(MiaPlayer mia, Item item, int cantidad) {
+        MiaRecursos.fundirCrudos(mia); // primero funde menas crudas si tiene horno y combustible
         MiaCraft taller = new MiaCraft(mia);
         int hechos = taller.producir(item, cantidad);
         if (hechos == 0 && taller.faltoMesa) {
@@ -61,6 +62,7 @@ final class MiaCraft {
             }
         }
         if (hechos > 0) for (int i = 0; i < 36; i++) mia.getInventory().setItem(i, taller.mochila.get(i));
+        if (hechos == 0) hechos = MiaRecursos.fundir(mia, item); // si no es de mesa, prueba en el horno
         return hechos;
     }
 
@@ -187,16 +189,22 @@ final class MiaCraft {
 
     /** Orden de la IA: id en inglés ("stone_pickaxe"). Devuelve lo que pasó de verdad. */
     static String pedir(MiaPlayer mia, String id, int cantidad) {
+        Item item = itemPorId(id);
+        if (item == null) return "No conozco ningún objeto llamado " + id + ".";
+        int n = fabricar(mia, item, Math.max(1, Math.min(64, cantidad)));
+        String nombre = new ItemStack(item).getHoverName().getString();
+        int total = 0;
+        for (int i = 0; i < 36; i++) if (mia.getInventory().getItem(i).is(item)) total += mia.getInventory().getItem(i).getCount();
+        return n > 0 ? "Fabricaste " + n + " " + nombre + " (ahora llevas " + total + ")."
+            : "No pudiste fabricar " + nombre + ": te faltan materiales o una mesa de trabajo.";
+    }
+
+    /** Convierte "minecraft:stone_pickaxe" o "stone pickaxe" en el objeto del juego, o null si no existe. */
+    static Item itemPorId(String id) {
         String limpio = id.toLowerCase().replace("minecraft:", "").trim().replace(' ', '_');
         for (Item item : BuiltInRegistries.ITEM) {
-            if (!BuiltInRegistries.ITEM.getKey(item).getPath().equals(limpio)) continue;
-            int n = fabricar(mia, item, Math.max(1, Math.min(64, cantidad)));
-            String nombre = new ItemStack(item).getHoverName().getString();
-            int total = 0;
-            for (int i = 0; i < 36; i++) if (mia.getInventory().getItem(i).is(item)) total += mia.getInventory().getItem(i).getCount();
-            return n > 0 ? "Fabricaste " + n + " " + nombre + " (ahora llevas " + total + ")."
-                : "No pudiste fabricar " + nombre + ": te faltan materiales o una mesa de trabajo.";
+            if (BuiltInRegistries.ITEM.getKey(item).getPath().equals(limpio)) return item;
         }
-        return "No conozco ningún objeto llamado " + limpio + ".";
+        return null;
     }
 }

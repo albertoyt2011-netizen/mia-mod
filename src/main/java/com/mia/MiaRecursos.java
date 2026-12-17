@@ -7,10 +7,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -22,12 +24,11 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.Predicate;
 
-/** Cuando le falta algo, sale a buscar la materia prima como un jugador. */
+/** Cuando le falta algo, sale a buscar la materia prima como un jugador (madera, piedra, menas...). */
 final class MiaRecursos {
-    record Fuente(Predicate<BlockState> bloque, Predicate<ItemStack> recoge, int cantidad, boolean pico) {}
+    /** nivel: pico necesario para sacar algo (0 = sin pico, 1 = cualquiera, 2 = piedra, 3 = hierro, 4 = diamante). */
+    record Fuente(Predicate<BlockState> bloque, Predicate<ItemStack> recoge, int cantidad, boolean pico, int nivel) {}
 
-    private static final Item[] PICOS = {Items.NETHERITE_PICKAXE, Items.DIAMOND_PICKAXE, Items.IRON_PICKAXE,
-        Items.STONE_PICKAXE, Items.GOLDEN_PICKAXE, Items.WOODEN_PICKAXE};
     private static final String[] MADERAS = {"dark_oak", "pale_oak", "oak", "spruce", "birch", "jungle", "acacia",
         "mangrove", "cherry"};
 
@@ -37,82 +38,225 @@ final class MiaRecursos {
         return BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
     }
 
+    private static String idBloque(BlockState s) {
+        return BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath();
+    }
+
     private static int contar(MiaPlayer mia, Predicate<ItemStack> cual) {
-        int n = 0;
-        var inv = mia.getInventory();
-        for (int i = 0; i < 36; i++) if (!inv.getItem(i).isEmpty() && cual.test(inv.getItem(i))) n += inv.getItem(i).getCount();
-        return n;
+        return MiaMinar.contar(mia, cual);
     }
 
     private static Fuente troncos(String madera) {
         Predicate<ItemStack> cuenta = s -> madera == null
             ? id(s).endsWith("_log") : id(s).equals(madera + "_log");
         return new Fuente(b -> b.is(BlockTags.LOGS)
-            && (madera == null || BuiltInRegistries.BLOCK.getKey(b.getBlock()).getPath().equals(madera + "_log")),
-            cuenta, 6, false);
+            && (madera == null || idBloque(b).equals(madera + "_log")),
+            cuenta, 6, false, 0);
     }
 
     private static Fuente piedra() {
-        return new Fuente(b -> b.is(Blocks.STONE) || b.is(Blocks.COBBLESTONE),
-            s -> s.is(Items.COBBLESTONE), 12, true);
+        return new Fuente(b -> b.is(Blocks.STONE) || b.is(Blocks.DEEPSLATE) || b.is(Blocks.COBBLESTONE),
+            s -> s.is(Items.COBBLESTONE) || s.is(Items.COBBLED_DEEPSLATE), 16, true, 1);
     }
 
     private static Fuente carbon() {
-        return new Fuente(b -> b.is(Blocks.COAL_ORE) || b.is(Blocks.DEEPSLATE_COAL_ORE), s -> s.is(Items.COAL), 3, true);
+        return new Fuente(b -> b.is(Blocks.COAL_ORE) || b.is(Blocks.DEEPSLATE_COAL_ORE), s -> s.is(Items.COAL), 4, true, 1);
+    }
+
+    private static Fuente hierro() {
+        return new Fuente(b -> b.is(Blocks.IRON_ORE) || b.is(Blocks.DEEPSLATE_IRON_ORE),
+            s -> s.is(Items.RAW_IRON) || s.is(Items.IRON_INGOT), 4, true, 2);
+    }
+
+    private static Fuente cobre() {
+        return new Fuente(b -> b.is(Blocks.COPPER_ORE) || b.is(Blocks.DEEPSLATE_COPPER_ORE),
+            s -> s.is(Items.RAW_COPPER) || s.is(Items.COPPER_INGOT), 4, true, 2);
+    }
+
+    private static Fuente oro() {
+        return new Fuente(b -> b.is(Blocks.GOLD_ORE) || b.is(Blocks.DEEPSLATE_GOLD_ORE),
+            s -> s.is(Items.RAW_GOLD) || s.is(Items.GOLD_INGOT), 4, true, 3);
+    }
+
+    private static Fuente redstone() {
+        return new Fuente(b -> b.is(Blocks.REDSTONE_ORE) || b.is(Blocks.DEEPSLATE_REDSTONE_ORE),
+            s -> s.is(Items.REDSTONE), 4, true, 3);
+    }
+
+    private static Fuente lapis() {
+        return new Fuente(b -> b.is(Blocks.LAPIS_ORE) || b.is(Blocks.DEEPSLATE_LAPIS_ORE),
+            s -> s.is(Items.LAPIS_LAZULI), 4, true, 2);
+    }
+
+    private static Fuente diamante() {
+        return new Fuente(b -> b.is(Blocks.DIAMOND_ORE) || b.is(Blocks.DEEPSLATE_DIAMOND_ORE),
+            s -> s.is(Items.DIAMOND), 3, true, 3);
+    }
+
+    private static Fuente esmeralda() {
+        return new Fuente(b -> b.is(Blocks.EMERALD_ORE) || b.is(Blocks.DEEPSLATE_EMERALD_ORE),
+            s -> s.is(Items.EMERALD), 3, true, 3);
+    }
+
+    private static Fuente obsidiana() {
+        return new Fuente(b -> b.is(Blocks.OBSIDIAN), s -> s.is(Items.OBSIDIAN), 2, true, 4);
+    }
+
+    private static Fuente arena() {
+        return new Fuente(b -> b.is(Blocks.SAND) || b.is(Blocks.RED_SAND), s -> s.is(Items.SAND), 12, false, 0);
+    }
+
+    private static Fuente grava() {
+        return new Fuente(b -> b.is(Blocks.GRAVEL), s -> s.is(Items.GRAVEL) || s.is(Items.FLINT), 8, false, 0);
+    }
+
+    private static Fuente tierra() {
+        return new Fuente(b -> b.is(Blocks.DIRT) || b.is(Blocks.GRASS_BLOCK) || b.is(Blocks.COARSE_DIRT),
+            s -> s.is(Items.DIRT), 16, false, 0);
+    }
+
+    private static Fuente arcilla() {
+        return new Fuente(b -> b.is(Blocks.CLAY), s -> s.is(Items.CLAY_BALL), 8, false, 0);
+    }
+
+    private static Fuente tierraProfunda() {
+        return new Fuente(b -> b.is(Blocks.DEEPSLATE), s -> s.is(Items.COBBLED_DEEPSLATE), 12, true, 1);
     }
 
     /** Qué tiene que ir a buscar para conseguir ese objeto, o null si no sabe. */
     private static Fuente fuente(MiaPlayer mia, Item item) {
         String n = BuiltInRegistries.ITEM.getKey(item).getPath();
-        if (n.contains("glass")) {
-            if (contar(mia, s -> s.is(Items.SAND)) == 0) {
-                return new Fuente(b -> b.is(Blocks.SAND), s -> s.is(Items.SAND), 12, false);
-            }
-            if (MiaCraft.fabricar(mia, Items.FURNACE, contar(mia, s -> s.is(Items.FURNACE)) > 0 ? 0 : 1) == 0
-                    && contar(mia, s -> s.is(Items.FURNACE)) == 0) return piedra();
+        // materiales de horno
+        if (n.equals("glass")) {
+            if (!tieneHorno(mia)) return piedra(); // primero un horno
+            if (contar(mia, s -> s.is(Items.SAND)) == 0) return arena();
             return troncos(null); // combustible
         }
+        if (n.equals("iron_ingot") || n.equals("iron_nugget")) return hierro();
+        if (n.equals("gold_ingot")) return oro();
+        if (n.equals("copper_ingot")) return cobre();
+        if (n.equals("stone")) return piedra();
         if (n.equals("torch")) return contar(mia, s -> s.is(Items.COAL) || s.is(Items.CHARCOAL)) == 0 ? carbon() : troncos(null);
+        if (n.equals("charcoal")) return troncos(null);
+        if (n.equals("furnace") || n.startsWith("cobblestone") || n.equals("cobbled_deepslate")) return piedra();
+        if (n.startsWith("deepslate")) return tierraProfunda();
+        if (n.equals("obsidian")) return obsidiana();
+        if (n.startsWith("iron_")) return hierro();
+        if (n.startsWith("golden_") || n.startsWith("gold_")) return oro();
+        if (n.startsWith("diamond_")) return diamante();
+        if (n.startsWith("copper_")) return cobre();
         if (n.startsWith("stone_") && (n.endsWith("_pickaxe") || n.endsWith("_axe") || n.endsWith("_sword")
                 || n.endsWith("_shovel") || n.endsWith("_hoe"))) {
             return contar(mia, s -> s.is(Items.COBBLESTONE)) < 3 ? piedra() : troncos(null);
         }
-        if (n.equals("furnace") || n.startsWith("cobblestone")) return piedra();
+        if (n.contains("redstone")) return redstone();
+        if (n.contains("lapis")) return lapis();
+        if (n.equals("emerald") || n.startsWith("emerald_")) return esmeralda();
+        if (n.equals("coal") || n.startsWith("coal_")) return carbon();
+        if (n.equals("raw_iron")) return hierro();
+        if (n.equals("raw_gold")) return oro();
+        if (n.equals("raw_copper")) return cobre();
+        if (n.equals("flint") || n.equals("gravel")) return grava();
+        if (n.equals("clay") || n.equals("clay_ball") || n.equals("brick")) return arcilla();
+        if (n.equals("dirt") || n.equals("grass_block")) return tierra();
+        if (n.equals("sand") || n.equals("red_sand")) return arena();
         for (String m : MADERAS) if (n.startsWith(m + "_")) return troncos(m);
         if (n.startsWith("wooden_") || n.equals("chest") || n.equals("crafting_table") || n.equals("ladder")
-                || n.equals("stick") || n.equals("bowl")) return troncos(null);
-        if (n.equals("dirt")) return new Fuente(b -> b.is(Blocks.DIRT) || b.is(Blocks.GRASS_BLOCK), s -> s.is(Items.DIRT), 16, false);
-        if (n.equals("sand")) return new Fuente(b -> b.is(Blocks.SAND), s -> s.is(Items.SAND), 16, false);
+                || n.equals("stick") || n.equals("bowl") || n.equals("shield")) return troncos(null);
+        // cualquier otro bloque del juego: va a por ese mismo bloque
+        if (item instanceof BlockItem bi) {
+            Block b = bi.getBlock();
+            BlockState def = b.defaultBlockState();
+            int nivel = MiaMinar.nivelPico(def);
+            boolean pico = nivel > 0;
+            return new Fuente(s -> s.is(b), s -> s.is(item), 8, pico, nivel);
+        }
         return null;
     }
 
-    /** Funde arena en cristal si tiene horno y combustible (carbón: 8, tronco: 1). */
-    private static boolean fundir(MiaPlayer mia) {
+    private static boolean tieneHorno(MiaPlayer mia) {
+        return contar(mia, s -> s.is(Items.FURNACE)) > 0;
+    }
+
+    /** Funde en el horno lo que tenga (arena, menas crudas, piedra) para conseguir 'objetivo'. Devuelve cuántos hizo. */
+    static int fundir(MiaPlayer mia, Item objetivo) {
+        if (!tieneHorno(mia)) return 0;
+        String n = BuiltInRegistries.ITEM.getKey(objetivo).getPath();
+        Item entrada = switch (n) {
+            case "glass" -> Items.SAND;
+            case "iron_ingot" -> Items.RAW_IRON;
+            case "gold_ingot" -> Items.RAW_GOLD;
+            case "copper_ingot" -> Items.RAW_COPPER;
+            case "stone" -> Items.COBBLESTONE;
+            default -> null;
+        };
+        if (entrada == null) return 0;
         var inv = mia.getInventory();
-        if (contar(mia, s -> s.is(Items.FURNACE)) == 0) return false;
-        ItemStack arena = null, fuego = null;
+        ItemStack ent = null, fuego = null;
         for (int i = 0; i < 36; i++) {
             ItemStack s = inv.getItem(i);
-            if (s.is(Items.SAND)) arena = s;
-            else if (s.is(Items.COAL) || s.is(Items.CHARCOAL) || (fuego == null && id(s).endsWith("_log"))) fuego = s;
+            if (s.is(entrada)) ent = s;
+            if (s.is(Items.COAL) || s.is(Items.CHARCOAL)) fuego = s;
+            else if (fuego == null && id(s).endsWith("_log")) fuego = s;
         }
-        if (arena == null || fuego == null) return false;
-        int n = Math.min(arena.getCount(), fuego.is(Items.COAL) || fuego.is(Items.CHARCOAL) ? 8 : 1);
-        arena.shrink(n);
+        if (ent == null || fuego == null) return 0;
+        boolean carbon = fuego.is(Items.COAL) || fuego.is(Items.CHARCOAL);
+        int n2 = Math.min(ent.getCount(), carbon ? 8 : 1);
+        ent.shrink(n2);
         fuego.shrink(1);
-        inv.add(new ItemStack(Items.GLASS, n));
-        return true;
+        inv.add(new ItemStack(objetivo, n2));
+        return n2;
+    }
+
+    /** Funde menas crudas en lingotes si tiene horno y combustible. */
+    static void fundirCrudos(MiaPlayer mia) {
+        fundir(mia, Items.IRON_INGOT);
+        fundir(mia, Items.GOLD_INGOT);
+        fundir(mia, Items.COPPER_INGOT);
     }
 
     /** Empieza a buscar lo necesario para 'item'. false si no sabe o ya lo intentó demasiado. */
     static boolean empezar(MiaManager.Companion c, Item item) {
         MiaPlayer mia = c.mia;
         if (c.viajes.merge(item, 1, Integer::sum) > 12) return false;
-        if (BuiltInRegistries.ITEM.getKey(item).getPath().contains("glass") && fundir(mia)) return true;
+        String nombreItem = BuiltInRegistries.ITEM.getKey(item).getPath();
+        // para lingotes: si ya tiene la mena cruda pero no horno o combustible, va a por eso
+        if (nombreItem.equals("iron_ingot") || nombreItem.equals("gold_ingot") || nombreItem.equals("copper_ingot")) {
+            if (!tieneHorno(mia) && MiaCraft.fabricar(mia, Items.FURNACE, 1) == 0) return empezarFuente(c, item, piedra());
+            Fuente fr = fuente(mia, item);
+            if (fr != null && contar(mia, fr.recoge()) > 0) return empezarFuente(c, item, troncos(null));
+        }
+        if (nombreItem.startsWith("iron_") || nombreItem.startsWith("golden_")) {
+            if (!tieneHorno(mia) && MiaCraft.fabricar(mia, Items.FURNACE, 1) == 0) return empezarFuente(c, item, piedra());
+            boolean crudo = contar(mia, s -> s.is(Items.RAW_IRON) || s.is(Items.RAW_GOLD)) > 0;
+            boolean lingotes = contar(mia, s -> s.is(Items.IRON_INGOT) || s.is(Items.GOLD_INGOT)) >= 3;
+            if (crudo && !lingotes) return empezarFuente(c, item, troncos(null)); // falta combustible para fundir
+        }
         Fuente f = fuente(mia, item);
         if (f == null) return false;
-        if (f.pico() && contar(mia, s -> id(s).endsWith("_pickaxe")) == 0
-                && MiaCraft.fabricar(mia, Items.WOODEN_PICKAXE, 1) == 0) f = troncos(null); // primero madera para el pico
+        if (f.pico() && f.nivel() > 0) {
+            Item pico = MiaMinar.picoQueFalta(mia, f.nivel());
+            if (pico != null) {
+                if (MiaCraft.fabricar(mia, pico, 1) > 0) {
+                    // ya se lo fabricó
+                } else if (pico != item && empezar(c, pico)) {
+                    c.falta = item;
+                    c.encargo = pico;
+                    c.cantidad = 1;
+                    c.faltaAviso = "me falta " + new ItemStack(item).getHoverName().getString()
+                        + ", primero voy a por " + new ItemStack(pico).getHoverName().getString();
+                    return true;
+                } else {
+                    // sin pico bueno: al menos consigue piedra/madera básica
+                    f = troncos(null);
+                }
+            }
+        }
+        return empezarFuente(c, item, f);
+    }
+
+    private static boolean empezarFuente(MiaManager.Companion c, Item item, Fuente f) {
+        MiaPlayer mia = c.mia;
         c.fuente = f;
         c.falta = item;
         c.meta = contar(mia, f.recoge()) + f.cantidad();
@@ -132,7 +276,7 @@ final class MiaRecursos {
         ServerLevel nivel = (ServerLevel) mia.level();
         Fuente f = c.fuente;
         if (c.buscaIni == 0) c.buscaIni = ahora;
-        if (owner.level() != nivel || f == null || ahora - c.buscaIni > 2400) {
+        if (f == null || ahora - c.buscaIni > 4800) {
             volver(c, owner, false);
             return;
         }
@@ -140,9 +284,11 @@ final class MiaRecursos {
             volver(c, owner, true);
             return;
         }
-        if (ahora % 20 == 0 && f.pico()) MiaManager.equiparMano(mia, PICOS);
+        if (ahora % 10 == 0 && f.pico()) MiaManager.equiparMano(mia, MiaMinar.PICOS);
 
-        if (c.veta != null && !f.bloque().test(nivel.getBlockState(c.veta))) c.veta = null;
+        if (c.veta != null && (!f.bloque().test(nivel.getBlockState(c.veta)) || !MiaMinar.puede(mia, nivel, c.veta))) {
+            c.veta = null;
+        }
         if (c.veta == null && ahora < c.recogerHasta) { // recoge lo que cayó
             ItemEntity caido = MiaManager.dropCercano(nivel, mia);
             if (caido != null && mia.distanceTo(caido) > 1.0F) {
@@ -184,19 +330,20 @@ final class MiaRecursos {
         }
     }
 
-    /** El bloque más cercano de esa clase que tiene a la vista y que no puso ella. */
+    /** El bloque más cercano de esa clase que tiene a la vista, puede picar y que no puso ella. */
     private static BlockPos visible(MiaManager.Companion c, ServerLevel nivel, Fuente f) {
         BlockPos base = c.mia.blockPosition();
         List<BlockPos> lista = new ArrayList<>();
-        for (BlockPos p : BlockPos.betweenClosed(base.offset(-16, -6, -16), base.offset(16, 10, 16))) {
-            if (f.bloque().test(nivel.getBlockState(p)) && !c.ignorados.contains(p) && !p.equals(base.below())) {
-                lista.add(p.immutable());
-            }
+        for (BlockPos p : BlockPos.betweenClosed(base.offset(-16, -8, -16), base.offset(16, 8, 16))) {
+            BlockState s = nivel.getBlockState(p);
+            if (!f.bloque().test(s) || c.ignorados.contains(p) || p.equals(base.below())) continue;
+            if (!MiaMinar.puede(c.mia, nivel, p)) continue;
+            lista.add(p.immutable());
         }
         lista.sort(Comparator.comparingDouble(p -> p.distSqr(base)));
         int n = 0;
         for (BlockPos p : lista) {
-            if (++n > 60) break;
+            if (++n > 70) break;
             String sitio = p.getX() + " " + p.getY() + " " + p.getZ() + " ";
             if (c.registro != null && c.registro.stream().anyMatch(s -> s.startsWith(sitio))) continue;
             if (MiaRuta.ver(nivel, c.mia.getEyePosition(), Vec3.atCenterOf(p))) return p;
@@ -204,7 +351,7 @@ final class MiaRecursos {
         return null;
     }
 
-    /** Vuelve a lo que estaba haciendo: la obra o el objeto que le pidieron. */
+    /** Vuelve a lo que estaba haciendo: la obra, el encargo o el objeto que le pidieron. */
     private static void volver(MiaManager.Companion c, ServerPlayer owner, boolean conseguido) {
         Item item = c.falta;
         c.veta = null;
@@ -214,14 +361,19 @@ final class MiaRecursos {
             c.tarea = "construir";
             c.obraIntento = 0;
         } else if (c.encargo != null) {
-            if (MiaCraft.fabricar(c.mia, c.encargo, c.cantidad) > 0) {
-                MiaManager.decir(owner, "Listo, ya fabriqué " + new ItemStack(c.encargo).getHoverName().getString() + ".");
+            Item enc = c.encargo;
+            if (MiaCraft.fabricar(c.mia, enc, 1) > 0) {
                 c.encargo = null;
+                MiaManager.decir(owner, "Listo, ya fabriqué " + new ItemStack(enc).getHoverName().getString() + ".");
+                if (c.falta != null && c.falta != enc && empezar(c, c.falta)) return; // ahora va a por lo que pidió
                 MiaManager.terminarTarea(c, "has conseguido los materiales y fabricado lo que te pidieron");
-            } else if (!conseguido || !empezar(c, c.encargo)) {
+            } else if (!conseguido || !empezar(c, enc)) {
                 c.encargo = null;
                 MiaManager.terminarTarea(c, "no has conseguido los materiales para fabricarlo");
             }
+        } else if (item != null && MiaCraft.fabricar(c.mia, item, 1) > 0) {
+            // era para sí misma (una herramienta para progresar): ya la tiene
+            MiaManager.terminarTarea(c, "has conseguido " + new ItemStack(item).getHoverName().getString());
         } else {
             c.tarea = null;
         }

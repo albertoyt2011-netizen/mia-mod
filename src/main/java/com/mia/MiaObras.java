@@ -44,6 +44,7 @@ final class MiaObras {
         if (!pos.equals(c.grieta)) {
             soltar(c);
             c.grieta = pos.immutable();
+            MiaMinar.equiparPara(mia, nivel, pos); // la herramienta buena para ese bloque
         }
         c.ultimoPico = ahora;
         if (ahora % 5 == 0) mia.brazo(InteractionHand.MAIN_HAND);
