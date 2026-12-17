@@ -124,6 +124,12 @@ public final class MiaManager {
         Vec3 ultPos;
         int atasco;
         int rutaSalto = -1; // índice del punto al que llegó cortando camino
+        // vida de jugador (MiaVida): cazar y amortiguar caídas con agua
+        Mob presa;
+        long cazaIni;
+        int cazaSin;
+        BlockPos aguaPos;
+        long aguaTick;
         // explorar y recoger
         BlockPos exploraMeta;
         long exploraHasta;
@@ -320,6 +326,7 @@ public final class MiaManager {
         if ("minar".equals(c.tarea)) return "minando bloques";
         if ("ir_base".equals(c.tarea)) return "yendo a su base";
         if ("madera".equals(c.tarea)) return "talando árboles";
+        if ("cazar".equals(c.tarea)) return "cazando para comer";
         if ("buscar".equals(c.tarea)) return "buscando materiales";
         if ("construir".equals(c.tarea) && c.obra != null) return "construyendo (faltan " + c.obra.size() + ")";
         return switch (c.modo) {
@@ -401,6 +408,7 @@ public final class MiaManager {
             if (ahora % 20 == 0) cuidarse(c, mia);
             if (ahora % 5 == 0) MiaObras.manoSecundaria(c, mia);
             if (ahora % 40 == 0 && c.tarea == null) MiaObras.iluminar(c, mia);
+            MiaVida.reflejos(c, mia, ahora);
             if (!mia.isUsingItem()) { // mientras come se queda quieta
                 MiaSubir.vigilar(c, owner, ahora);
                 if (c.subirY != MiaSubir.NADA) MiaSubir.subir(c, owner, ahora);
@@ -877,6 +885,8 @@ public final class MiaManager {
         } else if ("derribar".equals(c.tarea)) {
             MiaExtra.derribar(c, memory.of(owner.getUUID()), ahora, config.materialesInfinitos);
             if (c.tarea == null || ahora % 100 == 0) memory.save();
+        } else if ("cazar".equals(c.tarea)) {
+            MiaVida.cazar(c, mia, ahora);
         } else if ("ir_base".equals(c.tarea)) {
             MiaExtra.irBase(c, memory.of(owner.getUUID()), ahora);
         } else c.tarea = null;
@@ -1275,6 +1285,7 @@ public final class MiaManager {
         if (a.isEmpty()) return a;
         if (!a.equals("madera") && a.matches(".*\\b(talar?|madera|troncos?|arboles?|chop|wood)\\b.*")) return "madera";
         if (a.matches(".*\\b(minar|mina|mineria|picar|piedra|menas?|cavar|mine|mining)\\b.*")) return "minar";
+        if (a.matches(".*\\b(cazar|caza|cazando|hunt)\\b.*")) return "cazar";
         if (a.matches(".*\\b(pasear|explorar|pasea|explora)\\b.*")) return "libre";
         return a;
     }
@@ -1290,6 +1301,10 @@ public final class MiaManager {
         switch (accion) {
             case "madera" -> {
                 empezarMadera(c);
+                if (delJugador) c.bloqueoHasta = 0;
+            }
+            case "cazar" -> {
+                MiaVida.empezarCaza(c, ahora);
                 if (delJugador) c.bloqueoHasta = 0;
             }
             case "minar" -> {

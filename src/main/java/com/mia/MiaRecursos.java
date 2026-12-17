@@ -188,6 +188,12 @@ final class MiaRecursos {
             case "gold_ingot" -> Items.RAW_GOLD;
             case "copper_ingot" -> Items.RAW_COPPER;
             case "stone" -> Items.COBBLESTONE;
+            case "cooked_beef" -> Items.BEEF;
+            case "cooked_porkchop" -> Items.PORKCHOP;
+            case "cooked_chicken" -> Items.CHICKEN;
+            case "cooked_mutton" -> Items.MUTTON;
+            case "cooked_rabbit" -> Items.RABBIT;
+            case "baked_potato" -> Items.POTATO;
             default -> null;
         };
         if (entrada == null) return 0;
