@@ -334,7 +334,7 @@ public final class MiaManager {
             if (c.mia == null) continue;
             try {
                 turno(srv, owner, c, ahora);
-                c.mia.noMirarEndermans();
+                if (!c.mia.noMirarEndermans()) enderezarMirada(c, owner);
             } catch (Exception e) {
                 MiaMod.LOGGER.warn("Mía (turno)", e);
             }
@@ -392,13 +392,32 @@ public final class MiaManager {
         }
     }
 
+    /** Si nadie la está haciendo mirar a ningún sitio, no se queda con la cabeza agachada. */
+    private static void enderezarMirada(Companion c, ServerPlayer owner) {
+        MiaPlayer mia = c.mia;
+        if (mia.isDeadOrDying() || c.pvp || c.enemigo != null || c.blanco != null || c.grieta != null || mia.isUsingItem()) return;
+        if (c.tarea != null && !"madera".equals(c.tarea) && !"buscar".equals(c.tarea) && !"ir_base".equals(c.tarea)) return;
+        if (Math.abs(mia.getXRot()) <= 25.0F) return;
+        // mirando al jugador a propósito: lo hace cada tick, se deja
+        double d = owner.level() == mia.level() ? Math.hypot(owner.getX() - mia.getX(), owner.getZ() - mia.getZ()) : 99;
+        if (c.tarea == null && (("follow".equals(c.modo) && d <= 4) || ("stay".equals(c.modo) && d < 10))) return;
+        mia.setXRot(0.0F);
+    }
+
     // ---------- reflejos: equiparse y comer ----------
 
     /** Se pone la mejor armadura que lleve en la mochila y un escudo, y come si tiene hambre. */
     private static void cuidarse(Companion c, MiaPlayer mia) {
         equiparSola(mia);
         MiaObras.manoSecundaria(c, mia);
-        if (c.enemigo == null && !mia.isUsingItem() && mia.getFoodData().getFoodLevel() <= 14) comer(mia, null);
+        if (c.enemigo == null && !mia.isUsingItem()) {
+            int hambre = mia.getFoodData().getFoodLevel();
+            boolean herida = mia.getHealth() < mia.getMaxHealth() - 2;
+            // herida: come hasta llenarse del todo, que es lo que hace que se cure sola; muy mal: manzana dorada si no hay otra cosa
+            if (herida && hambre < 20) {
+                if (!comer(mia, null, false) && mia.getHealth() <= 8) comer(mia, null, true);
+            } else if (hambre <= 14) comer(mia, null, false);
+        }
     }
 
     private static int rango(ItemStack s, Item[] lista) {
@@ -474,6 +493,10 @@ public final class MiaManager {
 
     /** Elige qué comer (el que le pidió Gemini, o el que mejor le viene) y empieza a comerlo. */
     private static boolean comer(MiaPlayer mia, String nombre) {
+        return comer(mia, nombre, false);
+    }
+
+    private static boolean comer(MiaPlayer mia, String nombre, boolean urgente) {
         var inv = mia.getInventory();
         int hambre = 20 - mia.getFoodData().getFoodLevel();
         int mejorJ = -1;
@@ -488,7 +511,7 @@ public final class MiaManager {
                 if (!normalizar(s.getHoverName().getString()).contains(nombre)) continue;
                 p = f.nutrition();
             } else {
-                if (malaComida(s)) continue;
+                if (malaComida(s) && !(urgente && s.is(Items.GOLDEN_APPLE))) continue;
                 p = f.nutrition() <= hambre + 2 ? 100 + f.nutrition() : 100 - f.nutrition();
             }
             if (p > mejorP) {
@@ -623,6 +646,7 @@ public final class MiaManager {
             return true;
         }
         mia.lookAt(EntityAnchorArgument.Anchor.EYES, foe.getEyePosition());
+        if (!peligro && MiaExtra.maza(c, foe, ahora)) return true; // mazo con carga de viento
         double d = mia.distanceTo(foe);
         boolean creeper = BuiltInRegistries.ENTITY_TYPE.getKey(foe.getType()).getPath().equals("creeper");
         boolean listo = mia.getAttackStrengthScale(0.5F) >= 1.0F;
@@ -1157,7 +1181,6 @@ public final class MiaManager {
                 // sin cantidad: una vez
             }
             String resultado = MiaCraft.pedir(c.mia, fabricar, cantidad);
-            decir(owner, resultado);
             mem.addCharla("(Resultado real: " + resultado + ")");
             memory.save();
         }

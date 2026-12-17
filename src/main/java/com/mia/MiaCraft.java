@@ -1,6 +1,9 @@
 package com.mia;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
@@ -28,6 +31,8 @@ final class MiaCraft {
     private final Map<Item, List<Receta>> recetas = new HashMap<>();
     private List<ItemStack> mochila = new ArrayList<>(); // copia: solo se aplica si todo sale bien
     private int intentos = 4000;
+    private boolean mesaCerca; // hay una mesa de trabajo PUESTA a su alcance
+    private boolean faltoMesa; // alguna receta necesitaba mesa y no había
 
     private MiaCraft(MiaPlayer mia) {
         this.mia = mia;
@@ -39,24 +44,63 @@ final class MiaCraft {
             if (!sale.isEmpty()) recetas.computeIfAbsent(sale.getItem(), k -> new ArrayList<>()).add(new Receta(r, sale));
         }
         for (int i = 0; i < 36; i++) mochila.add(mia.getInventory().getItem(i).copy());
+        this.mesaCerca = hayMesaPuesta(mia);
     }
 
-    /** Fabrica al menos 'cantidad'. Devuelve cuántos ha conseguido hacer. */
+    /** Fabrica al menos 'cantidad' con lo que lleva. Las recetas grandes exigen una mesa de trabajo puesta. */
     static int fabricar(MiaPlayer mia, Item item, int cantidad) {
         MiaCraft taller = new MiaCraft(mia);
+        int hechos = taller.producir(item, cantidad);
+        if (hechos == 0 && taller.faltoMesa) {
+            // ¿saldría con una mesa? Se comprueba antes de gastar madera en ella
+            MiaCraft prueba = new MiaCraft(mia);
+            prueba.mesaCerca = true;
+            if (prueba.producir(item, 1) > 0 && ponerMesa(mia)) {
+                taller = new MiaCraft(mia);
+                hechos = taller.producir(item, cantidad);
+            }
+        }
+        if (hechos > 0) for (int i = 0; i < 36; i++) mia.getInventory().setItem(i, taller.mochila.get(i));
+        return hechos;
+    }
+
+    private int producir(Item item, int cantidad) {
         int hechos = 0;
         while (hechos < cantidad) {
-            List<ItemStack> antes = taller.copia();
-            taller.intentos = 4000;
-            int n = taller.una(item, new HashSet<>());
+            List<ItemStack> antes = copia();
+            intentos = 4000;
+            int n = una(item, new HashSet<>());
             if (n == 0) {
-                taller.mochila = antes;
+                mochila = antes;
                 break;
             }
             hechos += n;
         }
-        if (hechos > 0) for (int i = 0; i < 36; i++) mia.getInventory().setItem(i, taller.mochila.get(i));
         return hechos;
+    }
+
+    /** Pone de verdad una mesa de trabajo junto a ella (la fabrica antes si no lleva ninguna). */
+    private static boolean ponerMesa(MiaPlayer mia) {
+        int j = MiaObras.buscar(mia, Items.CRAFTING_TABLE);
+        if (j < 0) {
+            if (fabricar(mia, Items.CRAFTING_TABLE, 1) == 0) return false;
+            j = MiaObras.buscar(mia, Items.CRAFTING_TABLE);
+            if (j < 0) return false;
+        }
+        ServerLevel nivel = (ServerLevel) mia.level();
+        if (mia.isUsingItem()) mia.stopUsingItem();
+        BlockPos pies = mia.blockPosition();
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos pos = pies.relative(d);
+            BlockPos suelo = pos.below();
+            if (!nivel.getBlockState(pos).canBeReplaced()) continue;
+            if (nivel.getBlockState(suelo).getCollisionShape(nivel, suelo).isEmpty()) continue;
+            MiaObras.cambiar(mia, EquipmentSlot.MAINHAND, j);
+            boolean puesta = MiaObras.colocar(mia, pos, InteractionHand.MAIN_HAND);
+            MiaObras.cambiar(mia, EquipmentSlot.MAINHAND, j);
+            if (puesta) return true;
+        }
+        return false;
     }
 
     private List<ItemStack> copia() {
@@ -85,7 +129,10 @@ final class MiaCraft {
         List<Ingredient> piezas = r.datos().placementInfo().ingredients();
         if (piezas.isEmpty()) return false;
         boolean grande = r.datos() instanceof ShapedRecipe s ? s.getWidth() > 2 || s.getHeight() > 2 : piezas.size() > 4;
-        if (grande && !hayMesa() && una(Items.CRAFTING_TABLE, enCurso) == 0) return false;
+        if (grande && !mesaCerca) { // las recetas de 3x3 solo se hacen en una mesa de trabajo puesta
+            faltoMesa = true;
+            return false;
+        }
         for (Ingredient pieza : piezas) {
             if (gastar(pieza)) continue;
             boolean hecha = false;
@@ -129,9 +176,8 @@ final class MiaCraft {
         return false;
     }
 
-    /** Lleva una mesa encima o tiene una cerca. */
-    private boolean hayMesa() {
-        for (ItemStack s : mochila) if (s.is(Items.CRAFTING_TABLE)) return true;
+    /** Hay una mesa de trabajo colocada cerca (llevarla en la mochila no vale). */
+    private static boolean hayMesaPuesta(MiaPlayer mia) {
         BlockPos p = mia.blockPosition();
         for (BlockPos q : BlockPos.betweenClosed(p.offset(-4, -2, -4), p.offset(4, 2, 4))) {
             if (mia.level().getBlockState(q).is(Blocks.CRAFTING_TABLE)) return true;
@@ -146,8 +192,10 @@ final class MiaCraft {
             if (!BuiltInRegistries.ITEM.getKey(item).getPath().equals(limpio)) continue;
             int n = fabricar(mia, item, Math.max(1, Math.min(64, cantidad)));
             String nombre = new ItemStack(item).getHoverName().getString();
-            return n > 0 ? "He fabricado " + n + " " + nombre + "."
-                : "No puedo fabricar " + nombre + ": me faltan materiales, espacio o no se hace en mesa.";
+            int total = 0;
+            for (int i = 0; i < 36; i++) if (mia.getInventory().getItem(i).is(item)) total += mia.getInventory().getItem(i).getCount();
+            return n > 0 ? "Fabricaste " + n + " " + nombre + " (ahora llevas " + total + ")."
+                : "No pudiste fabricar " + nombre + ": te faltan materiales o una mesa de trabajo.";
         }
         return "No conozco ningún objeto llamado " + limpio + ".";
     }

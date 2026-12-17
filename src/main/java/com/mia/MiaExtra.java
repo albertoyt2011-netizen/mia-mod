@@ -286,6 +286,54 @@ final class MiaExtra {
         mia.caida = 0;
     }
 
+    /**
+     * Mazo contra un monstruo: salta con una carga de viento y le cae encima. Devuelve true si se ocupa del turno.
+     * Sin mazo o sin cargas de viento (y sin estar en el aire por ello) devuelve false y pelea con espada.
+     */
+    static boolean maza(MiaManager.Companion c, net.minecraft.world.entity.Mob foe, long ahora) {
+        MiaPlayer mia = c.mia;
+        ServerLevel nivel = (ServerLevel) mia.level();
+        boolean tiene = mia.getMainHandItem().is(Items.MACE) || MiaObras.buscar(mia, Items.MACE) >= 0;
+        if (!tiene) return false;
+        boolean viento = MiaObras.buscar(mia, Items.WIND_CHARGE) >= 0;
+        boolean enSalto = !mia.onGround() && !mia.isInWater() && ahora - c.vientoEn < 80;
+        if (!enSalto && !viento) return false;
+        double plano = Math.hypot(foe.getX() - mia.getX(), foe.getZ() - mia.getZ());
+        double d = mia.distanceTo(foe);
+        if (enSalto) { // en el aire: se acerca y golpea al caer
+            empunar(mia, Items.MACE);
+            if (mia.isUsingItem()) mia.stopUsingItem();
+            if (plano > 0.8) mia.caminarHacia(foe.position(), true);
+            if (ahora == c.vientoEn + 3 && mia.getDeltaMovement().y < 0.3 && mia.getY() - c.vientoY < 1.5) {
+                Vec3 v = mia.getDeltaMovement();
+                mia.setDeltaMovement(v.x, 1.1, v.z);
+            }
+            if (d <= 3.8 && mia.getDeltaMovement().y < 0 && mia.caida > 1.5) {
+                mia.attack(foe);
+                mia.brazo(InteractionHand.MAIN_HAND);
+                mia.caida = 0;
+            }
+            return true;
+        }
+        // en el suelo: solo salta si el enemigo está cerca y hay cielo libre
+        if (!mia.onGround() || ahora < c.vientoHasta || plano > 7 || plano < 2) return false;
+        for (int i = 2; i <= 7; i++) {
+            BlockPos arriba = mia.blockPosition().above(i);
+            if (!nivel.getBlockState(arriba).getCollisionShape(nivel, arriba).isEmpty()) return false;
+        }
+        String t = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(foe.getType()).getPath();
+        if (t.equals("creeper")) return false;
+        empunar(mia, Items.MACE);
+        if (mia.isUsingItem()) mia.stopUsingItem();
+        c.vientoY = mia.getY();
+        mia.jumpFromGround();
+        if (lanzarViento(mia)) {
+            c.vientoEn = ahora;
+            c.vientoHasta = ahora + 70;
+        }
+        return true;
+    }
+
     static void pvp(MiaManager.Companion c, ServerPlayer owner, long ahora) {
         MiaPlayer mia = c.mia;
         ServerLevel nivel = (ServerLevel) mia.level();

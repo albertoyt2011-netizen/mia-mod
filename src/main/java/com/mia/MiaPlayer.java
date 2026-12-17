@@ -42,17 +42,19 @@ public class MiaPlayer extends ServerPlayer {
         this.fallDistance = this.caida;
     }
 
-    /** Aparta la vista si está mirando a un enderman tranquilo. */
-    public void noMirarEndermans() {
+    /** Aparta la vista si está mirando a un enderman tranquilo. Devuelve true si la movió. */
+    public boolean noMirarEndermans() {
         Vec3 ojos = this.getEyePosition();
         for (Mob m : this.level().getEntitiesOfClass(Mob.class, this.getBoundingBox().inflate(64),
                 m -> BuiltInRegistries.ENTITY_TYPE.getKey(m.getType()).getPath().equals("enderman"))) {
             Vec3 hacia = m.getEyePosition().subtract(ojos).normalize();
-            if (m.getTarget() != this && this.getViewVector(1.0F).dot(hacia) > 0.97) {
+            if (m.getTarget() != this && this.getViewVector(1.0F).dot(hacia) > 0.97
+                    && MiaRuta.ver((ServerLevel) this.level(), ojos, m.getEyePosition())) {
                 this.setXRot(hacia.y < -0.5 ? -60.0F : 70.0F);
-                return;
+                return true;
             }
         }
+        return false;
     }
 
     /** Está saltando un hueco a propósito. */
