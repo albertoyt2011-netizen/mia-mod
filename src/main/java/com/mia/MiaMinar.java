@@ -153,8 +153,19 @@ final class MiaMinar {
         ServerLevel mundo = (ServerLevel) mia.level();
         if (c.minaIni == 0) c.minaIni = ahora;
         if (c.minados >= c.minaCupo) {
-            MiaManager.terminarTarea(c, "has minado " + c.minados + " bloques");
-            return;
+            // antes de acabar: recoge lo que soltó el último bloque (antes se lo dejaba atrás)
+            ItemEntity resto = c.objetivo == null && ahora < c.recogerHasta ? MiaManager.dropCercano(mundo, mia) : null;
+            if (resto != null && MiaManager.recogerItem(c, mia, ahora, resto)) return;
+            if (ahora % 10 != 0) return;
+            // si es una veta de menas y quedan más pegadas, las termina todas
+            if ("mena".equals(c.minaQue) && c.minados < 48) {
+                BlockPos mas = visible(c, mundo, mia);
+                if (mas != null && mas.distSqr(mia.blockPosition()) <= 100) c.minaCupo = c.minados + 1;
+            }
+            if (c.minados >= c.minaCupo) {
+                MiaManager.terminarTarea(c, "has minado " + c.minados + " bloques");
+                return;
+            }
         }
         if (ahora - c.minaIni > 6000) { // 5 minutos sin dar acabado a la tarea
             MiaManager.terminarTarea(c, "has dejado de minar por ahora");
@@ -172,11 +183,7 @@ final class MiaMinar {
         // recoge lo que cayó del último bloque
         if (c.objetivo == null && ahora < c.recogerHasta) {
             ItemEntity it = MiaManager.dropCercano(mundo, mia);
-            if (it != null && mia.distanceTo(it) > 1.0F) {
-                BlockPos ip = it.blockPosition();
-                MiaManager.navegar(c, mia, ahora, ip, p -> p.distSqr(ip) <= 2, false);
-                return;
-            }
+            if (it != null && MiaManager.recogerItem(c, mia, ahora, it)) return;
         }
 
         if (c.objetivo == null) {
@@ -226,10 +233,7 @@ final class MiaMinar {
             if (MiaObras.picar(c, mundo, pos, ahora)) {
                 c.minados++;
                 c.objetivo = null;
-                c.recogerHasta = ahora + 70;
-                if (c.minados >= c.minaCupo) {
-                    MiaManager.terminarTarea(c, "has minado " + c.minados + " bloques");
-                }
+                c.recogerHasta = ahora + 100;
             }
             return;
         }
@@ -272,6 +276,18 @@ final class MiaMinar {
             if (MiaRuta.ver(mundo, mia.getEyePosition(), Vec3.atCenterOf(p))) return p;
         }
         return null;
+    }
+
+    /** Pica el bloque que la separa de un punto (un objeto encajonado, por ejemplo). false si no puede. */
+    static boolean abrirHacia(MiaManager.Companion c, MiaPlayer mia, ServerLevel mundo, Vec3 destino, long ahora) {
+        Vec3 ojos = mia.getEyePosition();
+        BlockHitResult g = mundo.clip(new ClipContext(ojos, destino, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mia));
+        if (g.getType() == HitResult.Type.MISS) return false;
+        BlockPos p = g.getBlockPos();
+        if (ojos.distanceToSqr(Vec3.atCenterOf(p)) > 16.0 || !puede(mia, mundo, p) || !MiaSubir.segura(c, mundo, p)) return false;
+        mia.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(p));
+        MiaObras.picar(c, mundo, p, ahora);
+        return true;
     }
 
     /** Tierra, hojas o grava que le impiden llegar al bloque. */

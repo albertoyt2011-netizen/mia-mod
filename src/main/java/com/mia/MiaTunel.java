@@ -46,7 +46,10 @@ final class MiaTunel {
         st.dir = mia.getDirection();
         st.ini = mia.blockPosition();
         st.diamantes0 = diamantes(mia);
-        st.fase = mia.getBlockY() <= OBJETIVO_Y ? 1 : 0;
+        // no empieza a bajar dentro ni junto a un lago: antes buscaba escalera allí y se daba la vuelta sin fin
+        st.fase = mia.getBlockY() <= OBJETIVO_Y ? 1 : (sitioSeco(nivel, st.ini) && mia.onGround() ? 0 : 3);
+        c.exploraMeta = null;
+        c.exploraIntentos = 0;
         c.tunel = st;
         c.tarea = "tunel";
         c.objetivo = null;
@@ -68,6 +71,10 @@ final class MiaTunel {
             return;
         }
         if (st.t0 == 0) st.t0 = ahora;
+        if (st.fase == 3) {
+            buscarSitio(c, mia, nivel, st, ahora);
+            return;
+        }
         if (st.fase == 2) {
             volver(c, mia, st, ahora);
             return;
@@ -106,11 +113,7 @@ final class MiaTunel {
         // recoge lo que soltó la última mena
         if (st.mena == null && ahora < c.recogerHasta) {
             ItemEntity it = MiaManager.dropCercano(nivel, mia);
-            if (it != null && mia.distanceTo(it) > 1.0F) {
-                BlockPos ip = it.blockPosition();
-                MiaManager.navegar(c, mia, ahora, ip, p -> p.distSqr(ip) <= 2, false);
-                return;
-            }
+            if (it != null && MiaManager.recogerItem(c, mia, ahora, it)) return;
         }
 
         // menas a la vista (diamantes incluidos), siempre que no haya lava pegada
@@ -123,7 +126,7 @@ final class MiaTunel {
             mia.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(st.mena));
             if (MiaObras.picar(c, nivel, st.mena, ahora)) {
                 st.mena = null;
-                c.recogerHasta = ahora + 60;
+                c.recogerHasta = ahora + 100;
             }
             return;
         }
@@ -140,6 +143,48 @@ final class MiaTunel {
             return;
         }
         avanzar(c, mia, nivel, st, ahora, st.fase == 0);
+    }
+
+    /** Sin agua ni lava en 4 bloques a la redonda ni en los 8 de debajo: buen sitio para empezar a bajar. */
+    static boolean sitioSeco(ServerLevel nivel, BlockPos p) {
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                for (int dy = -8; dy <= 2; dy++) {
+                    BlockPos q = p.offset(dx, dy, dz);
+                    if (nivel.hasChunkAt(q) && !nivel.getFluidState(q).isEmpty()) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Camina (explorando) hasta un terreno seco donde bajar. */
+    private static void buscarSitio(MiaManager.Companion c, MiaPlayer mia, ServerLevel nivel, Estado st, long ahora) {
+        if (ahora - st.t0 > 2400) {
+            fin(c, st, "no encuentro un sitio seco donde empezar a bajar", ahora);
+            return;
+        }
+        if (ahora % 10 == 0 && mia.onGround() && !mia.isInWater() && sitioSeco(nivel, mia.blockPosition())) {
+            st.fase = 0;
+            st.ini = mia.blockPosition();
+            st.dir = mia.getDirection();
+            c.exploraMeta = null;
+            MiaManager.limpiarRuta(c);
+            return;
+        }
+        if (c.exploraIntentos >= 9) c.exploraIntentos = 0; // aquí no se rinde: explorar() acabaría la tarea
+        MiaManager.explorar(c, mia, ahora);
+    }
+
+    /** Si delante se abre una cueva: casilla donde puede aterrizar cayendo hasta 3 bloques (sin agua ni lava). */
+    private static BlockPos aterrizaje(ServerLevel nivel, BlockPos desde) {
+        for (int k = 0; k <= 3; k++) {
+            BlockPos q = desde.below(k);
+            if (!nivel.hasChunkAt(q) || !nivel.getFluidState(q).isEmpty()) return null;
+            if (MiaRuta.sePuedeEstar(nivel, q)) return lava(nivel, q, 3) ? null : q;
+            if (!nivel.getBlockState(q).getCollisionShape(nivel, q).isEmpty()) return null;
+        }
+        return null;
     }
 
     /** Un bloque por tick: abre el hueco por delante (escalera si baja) y da el paso. */
@@ -161,6 +206,15 @@ final class MiaTunel {
             mia.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(p));
             MiaObras.picar(c, nivel, p, ahora);
             return;
+        }
+        if (bajando && !MiaRuta.sePuedeEstar(nivel, nuevo) && !lava(nivel, nuevo, 2)) { // ¡una cueva! entra por ella
+            BlockPos cae = aterrizaje(nivel, nuevo);
+            if (cae != null) {
+                st.destino = cae;
+                st.movIni = ahora;
+                mia.caminarRuta(Vec3.atBottomCenterOf(cae), false);
+                return;
+            }
         }
         if (!MiaRuta.sePuedeEstar(nivel, nuevo) || lava(nivel, nuevo, 2)) { // sin suelo o con lava cerca
             girar(st);

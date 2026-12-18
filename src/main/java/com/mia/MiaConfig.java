@@ -15,6 +15,8 @@ public final class MiaConfig {
     public String clave = "";                           // tu API key
     public int pensarCadaSegundos = 25;                 // cada cuánto decide Gemini por su cuenta; 0 = solo cuando le hablas
 
+    public int distanciaMaxLibre = 5000;                // en modo libre: hasta dónde puede alejarse de ti explorando (bloques)
+
     public boolean materialesInfinitos = false;         // false: construye gastando los bloques de su mochila
 
     public static MiaConfig load() {

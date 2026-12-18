@@ -8,7 +8,11 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.AABB;
 
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** Tras morir, vuelve al sitio donde cayó su botín y lo recoge antes de que desaparezca (5 minutos). */
 final class MiaBotin {
@@ -17,6 +21,8 @@ final class MiaBotin {
         long ini, vacioDesde;
         boolean alli;
         int antes, fallos;
+        final Map<Integer, Integer> intentos = new HashMap<>(); // objeto -> veces que se atascó yendo a por él
+        final Set<Integer> imposibles = new HashSet<>();        // los que ya da por perdidos
     }
 
     private MiaBotin() {}
@@ -93,22 +99,30 @@ final class MiaBotin {
             fin(c, mem, "donde moriste hay lava y no es seguro acercarse");
             return;
         }
-        List<ItemEntity> items = nivel.getEntitiesOfClass(ItemEntity.class, new AABB(m).inflate(14),
-            e -> e.isAlive() && !lava(nivel, e.blockPosition(), 2));
+        // todo lo que haya cerca (radio amplio: el botín rueda, cae por huecos y flota en el agua)
+        List<ItemEntity> items = nivel.getEntitiesOfClass(ItemEntity.class, new AABB(m).inflate(24),
+            e -> e.isAlive() && !st.imposibles.contains(e.getId()) && !lava(nivel, e.blockPosition(), 2));
         ItemEntity cerca = items.stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(mia))).orElse(null);
         if (cerca != null) {
             st.vacioDesde = ahora;
-            if (mia.distanceTo(cerca) > 1.0F) {
-                BlockPos ip = cerca.blockPosition();
-                MiaManager.navegar(c, mia, ahora, ip, p -> p.distSqr(ip) <= 2, true);
-                if (c.atasco >= 6) { // un objeto inalcanzable no la retiene para siempre
-                    c.atasco = 0;
-                    if (++st.fallos > 3) fin(c, mem, "algunas de tus cosas no se pueden alcanzar");
+            if (MiaManager.recogerItem(c, mia, ahora, cerca)) {
+                int id = cerca.getId();
+                if (c.atasco >= 4) {
+                    // algo le cierra el paso: lo pica; si no puede, lo intenta unas veces y lo da por perdido
+                    if (!MiaMinar.abrirHacia(c, mia, nivel, cerca.position(), ahora)) {
+                        c.atasco = 0;
+                        if (st.intentos.merge(id, 1, Integer::sum) >= 3) st.imposibles.add(id);
+                    }
                 }
             }
             return;
         }
-        if (ahora - st.vacioDesde > 80) fin(c, mem, "ya no queda nada más que recoger donde moriste");
+        // acaba cuando lleva 10 segundos sin ver nada más que recoger
+        if (ahora - st.vacioDesde > 200) {
+            String resto = st.imposibles.isEmpty() ? "ya no queda nada más que recoger donde moriste"
+                : "algunas de tus cosas no se pueden alcanzar";
+            fin(c, mem, resto);
+        }
     }
 
     private static void fin(MiaManager.Companion c, MiaMemory.Data mem, String texto) {

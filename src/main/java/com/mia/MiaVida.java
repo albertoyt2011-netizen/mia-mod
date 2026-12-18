@@ -189,11 +189,7 @@ final class MiaVida {
         if (c.presa == null && ahora < c.recogerHasta) {
             ItemEntity it = nivel.getEntitiesOfClass(ItemEntity.class, mia.getBoundingBox().inflate(8), e -> e.isAlive())
                 .stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(mia))).orElse(null);
-            if (it != null && mia.distanceTo(it) > 1.0F) {
-                BlockPos ip = it.blockPosition();
-                MiaManager.navegar(c, mia, ahora, ip, p -> p.distSqr(ip) <= 2, false);
-                return;
-            }
+            if (it != null && MiaManager.recogerItem(c, mia, ahora, it)) return;
         }
         if (c.presa == null) {
             if (ahora % 10 != 0) return;

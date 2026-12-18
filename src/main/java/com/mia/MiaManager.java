@@ -44,6 +44,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
 import java.nio.charset.StandardCharsets;
@@ -140,6 +141,7 @@ public final class MiaManager {
         BlockPos exploraMeta;
         long exploraHasta;
         int exploraIntentos;
+        double exploraAng = Double.NaN;    // rumbo de exploración: se mantiene entre tramos y tareas
         long recogerHasta;
         // buscar materias primas (MiaRecursos)
         MiaRecursos.Fuente fuente;          // qué bloque busca y cuánto
@@ -921,7 +923,7 @@ public final class MiaManager {
     private static void comportamiento(Companion c, MiaPlayer mia, ServerPlayer owner, long ahora) {
         Vec3 o = owner.position();
         boolean mismoNivel = owner.level() == mia.level();
-        double limite = "free".equals(c.modo) ? 96 : 40; // en modo libre puede irse bastante más lejos
+        double limite = "free".equals(c.modo) ? Math.max(96, config.distanciaMaxLibre) : 40; // en modo libre explora lejos
         if (!"stay".equals(c.modo) && (!mismoNivel || mia.distanceTo(owner) > limite)) {
             mia.teleportTo((ServerLevel) owner.level(), o.x, o.y, o.z, Set.of(), mia.getYRot(), mia.getXRot(), false);
             MiaSubir.olvidar(c);
@@ -1006,11 +1008,7 @@ public final class MiaManager {
         // recoge lo que cayó del último tronco
         if (c.objetivo == null && ahora < c.recogerHasta) {
             ItemEntity it = dropCercano(nivel, mia);
-            if (it != null && mia.distanceTo(it) > 1.0F) {
-                BlockPos ip = it.blockPosition();
-                navegar(c, mia, ahora, ip, p -> p.distSqr(ip) <= 2, false);
-                return;
-            }
+            if (it != null && recogerItem(c, mia, ahora, it)) return;
         }
 
         // solo talará árboles que VE
@@ -1086,26 +1084,47 @@ public final class MiaManager {
         return ojos.distanceToSqr(centro) <= 12.25 && MiaRuta.ver(nivel, ojos, centro);
     }
 
+    /**
+     * Explora en tramos de ~30 bloques manteniendo el rumbo (con pequeñas desviaciones), así se aleja de
+     * verdad en vez de dar vueltas en la misma zona. Evita meterse al agua y, si un tramo falla, gira.
+     */
     static void explorar(Companion c, MiaPlayer mia, long ahora) {
+        ServerLevel nivel = (ServerLevel) mia.level();
         BlockPos aqui = mia.blockPosition();
         boolean llego = c.exploraMeta != null
             && Math.abs(aqui.getX() - c.exploraMeta.getX()) + Math.abs(aqui.getZ() - c.exploraMeta.getZ()) <= 3;
         if (c.exploraMeta == null || llego || ahora > c.exploraHasta) {
-            if (++c.exploraIntentos > 8) {
-                terminarTarea(c, "no encuentro por aquí lo que andaba buscando: he dado varias vueltas y nada");
+            if (++c.exploraIntentos > 10) {
+                terminarTarea(c, "no encuentro por aquí lo que andaba buscando: he recorrido varios tramos y nada");
                 return;
             }
             ThreadLocalRandom r = ThreadLocalRandom.current();
-            double ang = r.nextDouble() * Math.PI * 2;
-            c.exploraMeta = aqui.offset((int) Math.round(Math.cos(ang) * 18), 0, (int) Math.round(Math.sin(ang) * 18));
-            c.exploraHasta = ahora + 300;
+            if (Double.isNaN(c.exploraAng)) c.exploraAng = r.nextDouble() * Math.PI * 2;
+            else if (llego) c.exploraAng += (r.nextDouble() - 0.5) * 0.9;                  // sigue más o menos recto
+            else c.exploraAng += (r.nextBoolean() ? 1 : -1) * (1.0 + r.nextDouble());      // el tramo falló: gira
+            BlockPos meta = null, ultima = aqui;
+            for (int i = 0; i < 8 && meta == null; i++) {
+                int x = aqui.getX() + (int) Math.round(Math.cos(c.exploraAng) * 30);
+                int z = aqui.getZ() + (int) Math.round(Math.sin(c.exploraAng) * 30);
+                int y = aqui.getY();
+                boolean agua = false;
+                if (nivel.hasChunkAt(new BlockPos(x, y, z))) {
+                    y = nivel.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                    agua = !nivel.getFluidState(new BlockPos(x, y - 1, z)).isEmpty();
+                }
+                ultima = new BlockPos(x, y, z);
+                if (agua) c.exploraAng += 0.8; // lago u océano delante: prueba otro rumbo
+                else meta = ultima;
+            }
+            c.exploraMeta = meta != null ? meta : ultima;
+            c.exploraHasta = ahora + 400;
             limpiarRuta(c);
         }
         BlockPos meta = c.exploraMeta;
         int r = navegar(c, mia, ahora, meta,
             p -> Math.abs(p.getX() - meta.getX()) + Math.abs(p.getZ() - meta.getZ()) <= 2 && Math.abs(p.getY() - meta.getY()) <= 8,
             false);
-        // si por ahí no hay paso, en 1 s prueba otra dirección (antes se quedaba empujando hasta 15 s)
+        // si por ahí no hay paso, en 1 s prueba otra dirección
         if (r == SIN_RUTA || c.atasco >= 3) c.exploraHasta = Math.min(c.exploraHasta, ahora + 20);
     }
 
@@ -1156,8 +1175,23 @@ public final class MiaManager {
     }
 
     static ItemEntity dropCercano(ServerLevel nivel, MiaPlayer mia) {
-        List<ItemEntity> l = nivel.getEntitiesOfClass(ItemEntity.class, mia.getBoundingBox().inflate(7), e -> e.isAlive());
+        List<ItemEntity> l = nivel.getEntitiesOfClass(ItemEntity.class, mia.getBoundingBox().inflate(10),
+            e -> e.isAlive() && !nivel.getFluidState(e.blockPosition()).is(net.minecraft.tags.FluidTags.LAVA));
         return l.stream().min(Comparator.comparingDouble(e -> e.distanceToSqr(mia))).orElse(null);
+    }
+
+    /**
+     * Va a por un objeto del suelo hasta pisarlo (así lo recoge). Antes se paraba a un bloque de distancia
+     * (más abajo o más arriba) y se quedaba quieta sin cogerlo. false = ya lo tiene al alcance.
+     */
+    static boolean recogerItem(Companion c, MiaPlayer mia, long ahora, ItemEntity it) {
+        if (mia.getBoundingBox().inflate(0.8, 0.4, 0.8).intersects(it.getBoundingBox())) return false;
+        BlockPos ip = it.blockPosition();
+        int r = navegar(c, mia, ahora, ip,
+            p -> p.getX() == ip.getX() && p.getZ() == ip.getZ() && (p.getY() == ip.getY() || p.getY() == ip.getY() - 1),
+            false);
+        if (r == LLEGO || (r != EN_CAMINO && mia.distanceTo(it) < 5.0F)) mia.caminarHacia(it.position(), false);
+        return true;
     }
 
     static int troncos(MiaPlayer mia) {
@@ -1258,6 +1292,8 @@ public final class MiaManager {
                 MiaMod.LOGGER.warn("Mía (IA): {}", err.toString());
                 c.ultimoPensar = server.getTickCount() + 400;
                 if (mensaje != null) decir(owner, "(No puedo pensar ahora: " + recortar(String.valueOf(err.getMessage()), 140) + ")");
+            } else if (mensaje == null && c.pendiente != null) {
+                MiaMod.LOGGER.info("Mía: descarto un pensamiento propio porque le has escrito mientras pensaba");
             } else {
                 aplicar(c, owner, mem, mensaje, r);
             }
@@ -1310,6 +1346,15 @@ public final class MiaManager {
     }
 
     private static void aplicar(Companion c, ServerPlayer owner, MiaMemory.Data mem, String mensaje, JsonObject r) {
+        try {
+            aplicarRespuesta(c, owner, mem, mensaje, r);
+        } finally {
+            vozIA = false;
+            memVoz = null;
+        }
+    }
+
+    private static void aplicarRespuesta(Companion c, ServerPlayer owner, MiaMemory.Data mem, String mensaje, JsonObject r) {
         MiaMod.LOGGER.info("Mía (IA) respondió: {}", r);
         if (mensaje != null) mem.addCharla("Él: " + mensaje);
         String decir = campo(r, "decir"), accion = campo(r, "accion"),
@@ -1319,7 +1364,9 @@ public final class MiaManager {
         if (mensaje == null && normalizar(decir).startsWith("hola")) decir = "";
         if (!decir.isBlank()) {
             mem.addCharla("Tú: " + decir);
-            decir(owner, recortar(decir, 300));
+            hablar(owner, recortar(decir, 300));
+            vozIA = true; // ya habló: sus acciones no dicen nada más
+            memVoz = mem;
         }
         if (!objetivo.isBlank()) mem.objetivo = recortar(objetivo, 200);
         if (!recordar.isBlank()) mem.addNota(recortar(recordar, 150));
@@ -1376,7 +1423,7 @@ public final class MiaManager {
                     c.bloqueoHasta = 0;
                     limpiarRuta(c);
                 } else {
-                    decir(owner, "(No me salió un plano válido, pídemelo otra vez.)");
+                    hablar(owner, "(No me salió un plano válido, pídemelo otra vez.)");
                 }
             }
         } else if (!accion.isBlank() && !c.pvp && !buscandoMaterial) ordenar(c, owner, normalizar(accion), mensaje != null);
@@ -1535,7 +1582,23 @@ public final class MiaManager {
         return String.join(", ", partes.subList(0, Math.min(6, partes.size())));
     }
 
+    // Mientras se aplica una respuesta de la IA que ya habló, los mensajes predeterminados de las
+    // acciones ("Voy a subir", "Bajo a por diamantes"...) no se dicen: serían una segunda Mía.
+    // Se anotan en su memoria como resultado real para que la IA sepa qué pasó.
+    private static boolean vozIA;
+    private static MiaMemory.Data memVoz;
+
     static void decir(ServerPlayer owner, String texto) {
+        if (vozIA) {
+            if (memVoz != null) {
+                memVoz.addCharla("(Resultado real: " + texto + ")");
+            }
+            return;
+        }
+        hablar(owner, texto);
+    }
+
+    private static void hablar(ServerPlayer owner, String texto) {
         owner.sendSystemMessage(Component.literal("<Mía> ").withStyle(ChatFormatting.LIGHT_PURPLE)
             .append(Component.literal(texto)));
     }

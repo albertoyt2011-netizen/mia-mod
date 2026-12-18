@@ -298,11 +298,7 @@ final class MiaRecursos {
         }
         if (c.veta == null && ahora < c.recogerHasta) { // recoge lo que cayó
             ItemEntity caido = MiaManager.dropCercano(nivel, mia);
-            if (caido != null && mia.distanceTo(caido) > 1.0F) {
-                BlockPos p = caido.blockPosition();
-                MiaManager.navegar(c, mia, ahora, p, q -> q.distSqr(p) <= 2, false);
-                return;
-            }
+            if (caido != null && MiaManager.recogerItem(c, mia, ahora, caido)) return;
         }
         if (c.veta == null) {
             if (ahora % 10 == 0) c.veta = visible(c, nivel, f);
