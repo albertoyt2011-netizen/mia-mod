@@ -1,5 +1,16 @@
-MÍA PARA JAVA - Minecraft 26.3 (Fabric)  v0.4.1
+MÍA PARA JAVA - Minecraft 26.3 (Fabric)  v0.8.0
 ================================================
+
+NUEVO EN 0.8.0: SE PASA EL JUEGO SOLA (clase MiaJuego)
+  - En modo libre, cuando tiene pico de hierro y 3 diamantes, arranca sola la campaña
+    (config/mia.json -> "pasarseElJuego": false para desactivarla). También con "mia pasate el juego".
+  - Pasos: equipo (espada, armadura de hierro, escudo, comida, bloques) -> portal al Nether ->
+    fortaleza del Nether y varas de blaze -> perlas de ender (endermans) -> vuelve al Overworld ->
+    ojos de ender -> localiza la fortaleza, cava hasta el portal, coloca los ojos y entra al End ->
+    puente hasta la isla, cristales con arco, dragón.
+  - No guarda "en qué paso va": mira dónde está y qué lleva. Si muere, retoma.
+  - Necesita arco y 8+ flechas para el End: si no los tiene te los pide y se detiene. "mia para" la detiene.
+  - SIN PROBAR dentro del juego: los pasos del Nether, la fortaleza y el End son los más delicados.
 
 QUÉ INCLUYE ESTA VERSIÓN
   - Mía aparece junto a ti como un jugador (sin cliente) con tu skin.
