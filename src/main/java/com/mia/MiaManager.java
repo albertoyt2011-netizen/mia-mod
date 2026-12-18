@@ -20,6 +20,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
@@ -192,7 +193,11 @@ public final class MiaManager {
     public static void init() {
         config = MiaConfig.load();
         memory = MiaMemory.load();
-        ServerLifecycleEvents.SERVER_STARTED.register(s -> server = s);
+        ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+            server = s;
+            // la memoria es de cada mundo: un mundo nuevo empieza sin base, sin lugares y con Mía presentándose
+            memory = MiaMemory.load(s.getWorldPath(LevelResource.ROOT));
+        });
         ServerLifecycleEvents.SERVER_STOPPING.register(s -> {
             for (Companion c : COMPANIONS.values()) quitar(s, c);
             COMPANIONS.clear();

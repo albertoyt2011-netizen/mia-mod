@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Objetivo, notas y charla reciente de Mía por jugador (config/mia_memoria.json). */
+/** Objetivo, notas y charla reciente de Mía por jugador (<mundo>/mia_memoria.json: una por mundo). */
 public final class MiaMemory {
     public static final class Data {
         public String objetivo = "";
@@ -47,11 +47,18 @@ public final class MiaMemory {
     }
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private final Path ruta = FabricLoader.getInstance().getConfigDir().resolve("mia_memoria.json");
+    private Path ruta = FabricLoader.getInstance().getConfigDir().resolve("mia_memoria.json");
     private Map<String, Data> datos = new HashMap<>();
 
+    /** Memoria vacía (hasta que arranca un mundo). */
     public static MiaMemory load() {
+        return new MiaMemory();
+    }
+
+    /** Cada mundo tiene su propia memoria: se guarda en la carpeta del mundo (mia_memoria.json). */
+    public static MiaMemory load(Path carpetaMundo) {
         MiaMemory m = new MiaMemory();
+        m.ruta = carpetaMundo.resolve("mia_memoria.json");
         try {
             if (Files.exists(m.ruta)) {
                 Map<String, Data> leido = GSON.fromJson(Files.readString(m.ruta), new TypeToken<Map<String, Data>>() {}.getType());
