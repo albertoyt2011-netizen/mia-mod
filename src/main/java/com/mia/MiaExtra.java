@@ -51,6 +51,10 @@ final class MiaExtra {
             c.derribo = null;
             c.encargo = null;
             c.veta = null;
+            c.tunel = null;
+            c.botin = null;
+            c.nether = null;
+            if (mia.isSleeping()) mia.stopSleeping();
             MiaSubir.olvidar(c);
             MiaManager.limpiarRuta(c);
             MiaManager.decir(owner, "Vale, paro.");
@@ -70,6 +74,34 @@ final class MiaExtra {
             c.anclaY = MiaSubir.NADA;
             MiaSubir.empezar(c, meta);
             MiaManager.decir(owner, "Voy a subir.");
+            return true;
+        }
+        // ---- dormir, botín, minería en túnel y Nether ----
+        boolean niega = texto.matches(".*\\b(no|nunca|ni)\\b.*");
+        if (!niega && (texto.matches(".*\\b(duerme|dormir|duermete|acuestate)\\b.*")
+                || texto.matches(".*\\b(fija|marca)\\b.*\\bcama\\b.*"))) {
+            c.pvp = false;
+            MiaManager.decir(owner, MiaCama.ordenar(c, mia, mem, ya));
+            return true;
+        }
+        if (!niega && texto.matches(".*\\b(recupera|recoge|busca|trae|ve por|ve a por)\\b.*\\b(tus cosas|tu equipo|tus objetos|tu botin|lo que perdiste|tu inventario)\\b.*")) {
+            c.pvp = false;
+            c.tarea = null;
+            MiaBotin.iniciar(c, owner, mem, ya, true);
+            return true;
+        }
+        if (!niega && (texto.matches(".*\\b(busca|consigue|mina|saca|encuentra|ve por|ve a por)\\b.*\\bdiamantes?\\b.*")
+                || texto.matches(".*\\b(tunel|strip mining|mineria en rama)\\b.*"))) {
+            c.pvp = false;
+            String error = MiaTunel.iniciar(c, mia);
+            MiaManager.decir(owner, error != null ? error : "Bajo a por diamantes.");
+            return true;
+        }
+        if (!niega && texto.matches(".*\\b(portal|nether)\\b.*")
+                && texto.matches(".*\\b(construye|haz|hacer|abre|crea|monta|ve|vamos|entra|entrar|baja|ir|vete)\\b.*")) {
+            c.pvp = false;
+            String error = MiaNether.iniciar(c, mia, ya);
+            MiaManager.decir(owner, error != null ? error : "Vamos al Nether: primero el portal.");
             return true;
         }
         if (PVP.matcher(texto).find()) {

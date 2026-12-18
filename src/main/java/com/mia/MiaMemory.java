@@ -24,6 +24,8 @@ public final class MiaMemory {
         public List<String> bloquesObra = new ArrayList<>();
         public List<String> sucesos = new ArrayList<>();           // muertes, obras...
         public Map<String, String> lugares = new HashMap<>();      // nombre -> coordenadas
+        public String cama = "";                                    // "x y z dimensión" de su cama (punto de reaparición)
+        public String lugarMuerte = "";                             // dónde cayó su botín la última vez
 
         public void addSuceso(String s) {
             sucesos.add(s);

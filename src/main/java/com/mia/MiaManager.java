@@ -161,6 +161,12 @@ public final class MiaManager {
         boolean subirAndando;
         BlockPos pilar;
         net.minecraft.core.Direction escalera = net.minecraft.core.Direction.NORTH;
+        // dormir, botín, túnel de diamantes y Nether
+        final MiaCama.Estado cama = new MiaCama.Estado();
+        MiaBotin.Estado botin;
+        MiaTunel.Estado tunel;
+        MiaNether.Estado nether;
+        long tunelProx;                     // hasta cuándo no repite el túnel sola
     }
 
     private static final int META_TRONCOS = 16;
@@ -281,6 +287,7 @@ public final class MiaManager {
 
     private static void reaparecer(MinecraftServer srv, ServerPlayer owner, Companion c) {
         MiaMemory.Data mem = memory.of(owner.getUUID());
+        boolean murioYendoPorCosas = "botin".equals(c.tarea);
         MiaObras.soltar(c);
         c.obra = null;
         c.derribo = null;
@@ -298,18 +305,30 @@ public final class MiaManager {
         c.encargo = null;
         c.veta = null;
         c.estorbo = null;
+        c.botin = null;
+        c.tunel = null;
+        c.nether = null;
         MiaSubir.olvidar(c);
         limpiarRuta(c);
         c.evento = "acabas de morir (ya van " + mem.muertes + " veces) y has reaparecido junto al jugador"
             + (c.mia.getInventory().isEmpty() ? ", sin tus cosas. " : ", con tus cosas. ")
             + "Ya os conocéis: no te presentes ni saludes de nuevo.";
+        c.evento += MiaCama.alReaparecer(c, mem); // si tiene cama, reaparece en ella
         c.ultimoPensar = srv.getTickCount() - config.pensarCadaSegundos * 20L + 100; // piensa en unos 5 segundos
+        if (murioYendoPorCosas) {
+            decir(owner, "Otra vez... esta vez no insisto con mis cosas.");
+            mem.lugarMuerte = "";
+        } else if (c.mia.getInventory().isEmpty()) {
+            MiaBotin.iniciar(c, owner, mem, srv.getTickCount(), false);
+        }
+        memory.save();
     }
 
     private static void anotarMuerte(ServerPlayer owner, Companion c) {
         MiaMemory.Data mem = memory.of(owner.getUUID());
         mem.muertes++;
         mem.addSuceso("moriste en " + sitio(c.mia));
+        mem.lugarMuerte = MiaLugar.guardar((ServerLevel) c.mia.level(), c.mia.blockPosition());
         memory.save();
         decir(owner, "¡Me han matado! Estaba en " + sitio(c.mia) + ". Ahora vuelvo.");
     }
@@ -327,6 +346,10 @@ public final class MiaManager {
     private static String quehace(Companion c) {
         if (c.pvp) return "peleando contigo";
         if (c.subirY != MiaSubir.NADA) return "saliendo de un hoyo";
+        if ("dormir".equals(c.tarea)) return c.mia.isSleeping() ? "durmiendo" : "yendo a su cama";
+        if ("tunel".equals(c.tarea)) return "minando en túnel";
+        if ("botin".equals(c.tarea)) return "recuperando sus cosas";
+        if (c.nether != null) return "preparando el portal al Nether";
         if ("derribar".equals(c.tarea)) return "derribando";
         if ("minar".equals(c.tarea)) return "minando bloques";
         if ("ir_base".equals(c.tarea)) return "yendo a su base";
@@ -418,7 +441,8 @@ public final class MiaManager {
                 MiaSubir.vigilar(c, owner, ahora);
                 if (c.subirY != MiaSubir.NADA) MiaSubir.subir(c, owner, ahora);
                 else if (c.tarea != null) hacerTarea(c, mia, owner, ahora);
-                else comportamiento(c, mia, owner, ahora);
+                else if (!MiaCama.auto(c, mia, owner, memory.of(owner.getUUID()), ahora)
+                    && !MiaNether.paso(c, mia, owner, memory.of(owner.getUUID()), ahora)) comportamiento(c, mia, owner, ahora);
             }
         }
 
@@ -953,6 +977,12 @@ public final class MiaManager {
             MiaVida.cazar(c, mia, ahora);
         } else if ("ir_base".equals(c.tarea)) {
             MiaExtra.irBase(c, memory.of(owner.getUUID()), ahora);
+        } else if ("dormir".equals(c.tarea)) {
+            MiaCama.dormir(c, mia, memory.of(owner.getUUID()), ahora);
+        } else if ("tunel".equals(c.tarea)) {
+            MiaTunel.tick(c, mia, ahora);
+        } else if ("botin".equals(c.tarea)) {
+            MiaBotin.tick(c, mia, memory.of(owner.getUUID()), ahora);
         } else c.tarea = null;
     }
 
@@ -1258,6 +1288,9 @@ public final class MiaManager {
             + ". El jugador está " + jugador + ".\n"
             + (nivel.dimension() == Level.END ? "Cristales del End que detectas: " + MiaArco.cristales(mia) + ".\n" : "")
             + "Terreno: " + MiaPuente.entorno(mia) + ".\n"
+            + "Es de noche: " + (MiaCama.esNoche(nivel, mia.blockPosition()) ? "sí" : "no") + ". Tu cama: "
+            + (mem.cama.isBlank() ? "ninguna" : mem.cama) + ". Dónde cayeron tus cosas al morir: "
+            + (mem.lugarMuerte.isBlank() ? "ningún sitio pendiente" : mem.lugarMuerte) + ".\n"
             + "Veces que has muerto: " + mem.muertes + "\n"
             + "Tu objetivo: " + (mem.objetivo.isBlank() ? "aún ninguno" : mem.objetivo) + "\n"
             + "Tu posición: " + sitio(mia) + ". Jugador: " + sitio(owner) + ".\n"
@@ -1347,6 +1380,10 @@ public final class MiaManager {
     /** La IA a veces escribe la acción en español ("talar", "picar piedra"): se acepta igual. */
     private static String aliasAccion(String a) {
         if (a.isEmpty()) return a;
+        if (a.matches(".*\\b(dormir|duerme|cama)\\b.*")) return "dormir";
+        if (a.matches(".*\\b(tunel|diamantes?|strip)\\b.*")) return "tunel";
+        if (a.matches(".*\\b(botin|recuperar|recupera)\\b.*")) return "botin";
+        if (a.matches(".*\\b(nether|portal)\\b.*")) return "nether";
         if (!a.equals("madera") && a.matches(".*\\b(talar?|madera|troncos?|arboles?|chop|wood)\\b.*")) return "madera";
         if (a.matches(".*\\b(minar|mina|mineria|picar|piedra|menas?|cavar|mine|mining)\\b.*")) return "minar";
         if (a.matches(".*\\b(cazar|caza|cazando|hunt)\\b.*")) return "cazar";
@@ -1401,12 +1438,35 @@ public final class MiaManager {
                 if (bloqueada) return;
                 if (MiaExtra.irCasa(c, memory.of(owner.getUUID())) && delJugador) c.bloqueoHasta = ahora + 3600;
             }
+            case "dormir" -> {
+                String r = MiaCama.ordenar(c, c.mia, memory.of(owner.getUUID()), ahora);
+                if (delJugador) decir(owner, r);
+            }
+            case "tunel" -> {
+                String error = MiaTunel.iniciar(c, c.mia);
+                if (error != null && delJugador) decir(owner, error);
+            }
+            case "botin" -> MiaBotin.iniciar(c, owner, memory.of(owner.getUUID()), ahora, delJugador);
+            case "nether" -> {
+                if (delJugador) {
+                    String error = MiaNether.iniciar(c, c.mia, ahora);
+                    decir(owner, error != null ? error : "Vamos al Nether: primero el portal.");
+                }
+            }
             case "inventario" -> decir(owner, "Mochila: " + inventario(c.mia));
             default -> { /* "nada" u otra cosa: sigue como está */ }
         }
     }
 
     // ---------- utilidades ----------
+
+    static void guardarMemoria() {
+        memory.save();
+    }
+
+    static boolean materialesInfinitos() {
+        return config.materialesInfinitos;
+    }
 
     private static void equiparSecundaria(Companion c, String nombre) {
         MiaPlayer mia = c.mia;

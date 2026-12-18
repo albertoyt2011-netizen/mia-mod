@@ -310,6 +310,11 @@ final class MiaMinar {
         MiaRecursos.fundir(mia, Items.GOLD_INGOT);
         mejorarEquipo(mia);
 
+        // con pico de hierro y sin diamantes: a buscarlos en túnel
+        if (mejorPico(mia) == 3 && MiaTunel.diamantes(mia) < 3 && ahora >= c.tunelProx
+                && mia.level().dimension() == net.minecraft.world.level.Level.OVERWORLD
+                && MiaTunel.iniciar(c, mia) == null) return;
+
         int troncos = MiaManager.troncos(mia);
         int pico = mejorPico(mia);
         if (troncos < 8 && (pico == 0 || contar(mia, s -> s.is(Items.OAK_PLANKS) || s.is(Items.SPRUCE_PLANKS)
@@ -350,7 +355,7 @@ final class MiaMinar {
     /** Intenta fabricar mejores herramientas y armadura con lo que ya tiene en la mochila. */
     private static void mejorarEquipo(MiaPlayer mia) {
         int hechos = 0;
-        Item[] armas = {Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.IRON_SWORD, Items.STONE_SWORD,
+        Item[] armas = {Items.DIAMOND_PICKAXE, Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.IRON_SWORD, Items.STONE_SWORD,
             Items.IRON_AXE, Items.STONE_AXE, Items.SHIELD, Items.IRON_HELMET, Items.IRON_CHESTPLATE,
             Items.IRON_LEGGINGS, Items.IRON_BOOTS};
         for (Item it : armas) {
