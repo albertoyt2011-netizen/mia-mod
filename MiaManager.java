@@ -1258,6 +1258,8 @@ public final class MiaManager {
                 MiaMod.LOGGER.warn("Mía (IA): {}", err.toString());
                 c.ultimoPensar = server.getTickCount() + 400;
                 if (mensaje != null) decir(owner, "(No puedo pensar ahora: " + recortar(String.valueOf(err.getMessage()), 140) + ")");
+            } else if (mensaje == null && c.pendiente != null) {
+                MiaMod.LOGGER.info("Mía: descarto un pensamiento propio porque le has escrito mientras pensaba");
             } else {
                 aplicar(c, owner, mem, mensaje, r);
             }
@@ -1310,6 +1312,15 @@ public final class MiaManager {
     }
 
     private static void aplicar(Companion c, ServerPlayer owner, MiaMemory.Data mem, String mensaje, JsonObject r) {
+        try {
+            aplicarRespuesta(c, owner, mem, mensaje, r);
+        } finally {
+            vozIA = false;
+            memVoz = null;
+        }
+    }
+
+    private static void aplicarRespuesta(Companion c, ServerPlayer owner, MiaMemory.Data mem, String mensaje, JsonObject r) {
         MiaMod.LOGGER.info("Mía (IA) respondió: {}", r);
         if (mensaje != null) mem.addCharla("Él: " + mensaje);
         String decir = campo(r, "decir"), accion = campo(r, "accion"),
@@ -1319,7 +1330,9 @@ public final class MiaManager {
         if (mensaje == null && normalizar(decir).startsWith("hola")) decir = "";
         if (!decir.isBlank()) {
             mem.addCharla("Tú: " + decir);
-            decir(owner, recortar(decir, 300));
+            hablar(owner, recortar(decir, 300));
+            vozIA = true; // ya habló: sus acciones no dicen nada más
+            memVoz = mem;
         }
         if (!objetivo.isBlank()) mem.objetivo = recortar(objetivo, 200);
         if (!recordar.isBlank()) mem.addNota(recortar(recordar, 150));
@@ -1376,7 +1389,7 @@ public final class MiaManager {
                     c.bloqueoHasta = 0;
                     limpiarRuta(c);
                 } else {
-                    decir(owner, "(No me salió un plano válido, pídemelo otra vez.)");
+                    hablar(owner, "(No me salió un plano válido, pídemelo otra vez.)");
                 }
             }
         } else if (!accion.isBlank() && !c.pvp && !buscandoMaterial) ordenar(c, owner, normalizar(accion), mensaje != null);
@@ -1535,7 +1548,23 @@ public final class MiaManager {
         return String.join(", ", partes.subList(0, Math.min(6, partes.size())));
     }
 
+    // Mientras se aplica una respuesta de la IA que ya habló, los mensajes predeterminados de las
+    // acciones ("Voy a subir", "Bajo a por diamantes"...) no se dicen: serían una segunda Mía.
+    // Se anotan en su memoria como resultado real para que la IA sepa qué pasó.
+    private static boolean vozIA;
+    private static MiaMemory.Data memVoz;
+
     static void decir(ServerPlayer owner, String texto) {
+        if (vozIA) {
+            if (memVoz != null) {
+                memVoz.addCharla("(Resultado real: " + texto + ")");
+            }
+            return;
+        }
+        hablar(owner, texto);
+    }
+
+    private static void hablar(ServerPlayer owner, String texto) {
         owner.sendSystemMessage(Component.literal("<Mía> ").withStyle(ChatFormatting.LIGHT_PURPLE)
             .append(Component.literal(texto)));
     }
