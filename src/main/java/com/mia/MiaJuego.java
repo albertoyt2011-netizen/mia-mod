@@ -101,7 +101,6 @@ final class MiaJuego {
         Estado st = c.juego;
         if (st == null || c.tarea != null || c.nether != null) return false;
         ServerLevel nivel = (ServerLevel) mia.level();
-        Level dim = nivel.dimension();
 
         if (mem.muertes - st.muertes0 >= 4) {
             fin(c, owner, st, "he muerto demasiadas veces en esto; mejor lo hablamos antes de seguir");
@@ -113,8 +112,8 @@ final class MiaJuego {
         ItemEntity it = MiaManager.dropCercano(nivel, mia);
         if (it != null && interesa(it.getItem()) && MiaManager.recogerItem(c, mia, ahora, it)) return true;
 
-        if (dim == Level.END) end(c, mia, owner, mem, st, nivel, ahora);
-        else if (dim == Level.NETHER) nether(c, mia, owner, st, nivel, ahora);
+        if (nivel.dimension() == Level.END) end(c, mia, owner, mem, st, nivel, ahora);
+        else if (nivel.dimension() == Level.NETHER) nether(c, mia, owner, st, nivel, ahora);
         else overworld(c, mia, owner, mem, st, nivel, ahora);
         return true;
     }
