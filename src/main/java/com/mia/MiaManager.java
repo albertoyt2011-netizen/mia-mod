@@ -169,6 +169,7 @@ public final class MiaManager {
         MiaBotin.Estado botin;
         MiaTunel.Estado tunel;
         MiaNether.Estado nether;
+        MiaJuego.Estado juego;              // campaña: pasarse el juego (Nether, End, dragón)
         long tunelProx;                     // hasta cuándo no repite el túnel sola
     }
 
@@ -357,6 +358,7 @@ public final class MiaManager {
         if ("tunel".equals(c.tarea)) return "minando en túnel";
         if ("botin".equals(c.tarea)) return "recuperando sus cosas";
         if (c.nether != null) return "preparando el portal al Nether";
+        if (c.juego != null) return "pasándose el juego (" + c.juego.fase + ")";
         if ("derribar".equals(c.tarea)) return "derribando";
         if ("minar".equals(c.tarea)) return "minando bloques";
         if ("ir_base".equals(c.tarea)) return "yendo a su base";
@@ -449,7 +451,8 @@ public final class MiaManager {
                 if (c.subirY != MiaSubir.NADA) MiaSubir.subir(c, owner, ahora);
                 else if (c.tarea != null) hacerTarea(c, mia, owner, ahora);
                 else if (!MiaCama.auto(c, mia, owner, memory.of(owner.getUUID()), ahora)
-                    && !MiaNether.paso(c, mia, owner, memory.of(owner.getUUID()), ahora)) comportamiento(c, mia, owner, ahora);
+                    && !MiaNether.paso(c, mia, owner, memory.of(owner.getUUID()), ahora)
+                    && !MiaJuego.paso(c, mia, owner, memory.of(owner.getUUID()), ahora)) comportamiento(c, mia, owner, ahora);
             }
         }
 
@@ -1435,6 +1438,7 @@ public final class MiaManager {
         if (a.matches(".*\\b(dormir|duerme|cama)\\b.*")) return "dormir";
         if (a.matches(".*\\b(tunel|diamantes?|strip)\\b.*")) return "tunel";
         if (a.matches(".*\\b(botin|recuperar|recupera)\\b.*")) return "botin";
+        if (a.matches(".*\\b(juego|dragon|campana)\\b.*")) return "juego";
         if (a.matches(".*\\b(nether|portal)\\b.*")) return "nether";
         if (!a.equals("madera") && a.matches(".*\\b(talar?|madera|troncos?|arboles?|chop|wood)\\b.*")) return "madera";
         if (a.matches(".*\\b(minar|mina|mineria|picar|piedra|menas?|cavar|mine|mining)\\b.*")) return "minar";
@@ -1505,12 +1509,26 @@ public final class MiaManager {
                     decir(owner, error != null ? error : "Vamos al Nether: primero el portal.");
                 }
             }
+            case "juego" -> {
+                if (delJugador) {
+                    memory.of(owner.getUUID()).juegoHecho = false;
+                    MiaJuego.iniciar(c, c.mia, owner, ahora);
+                }
+            }
             case "inventario" -> decir(owner, "Mochila: " + inventario(c.mia));
             default -> { /* "nada" u otra cosa: sigue como está */ }
         }
     }
 
     // ---------- utilidades ----------
+
+    static boolean juegoAuto() {
+        return config.pasarseElJuego;
+    }
+
+    static MiaMemory.Data memoria(ServerPlayer owner) {
+        return memory.of(owner.getUUID());
+    }
 
     static void guardarMemoria() {
         memory.save();

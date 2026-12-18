@@ -33,6 +33,7 @@ public final class MiaMemory {
         }
         public boolean presentada = false; // ya se presentó al jugador: no repite el saludo
         public int muertes = 0;
+        public boolean juegoHecho = false; // ya derrotó al dragón
 
         public void addNota(String n) {
             if (notas.contains(n)) return;

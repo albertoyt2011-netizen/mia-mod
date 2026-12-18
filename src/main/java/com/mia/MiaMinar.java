@@ -331,6 +331,9 @@ final class MiaMinar {
                 && mia.level().dimension() == net.minecraft.world.level.Level.OVERWORLD
                 && MiaTunel.iniciar(c, mia) == null) return;
 
+        // pico de hierro y diamantes: sigue sola hacia el Nether, el End y el dragón
+        if (MiaJuego.alcanzaParaEmpezar(c, mia, owner)) return;
+
         int troncos = MiaManager.troncos(mia);
         int pico = mejorPico(mia);
         if (troncos < 8 && (pico == 0 || contar(mia, s -> s.is(Items.OAK_PLANKS) || s.is(Items.SPRUCE_PLANKS)

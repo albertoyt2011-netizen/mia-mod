@@ -73,6 +73,11 @@ final class MiaNether {
         ServerLevel nivel = (ServerLevel) mia.level();
         if (nivel.dimension() == Level.NETHER) { // ¡lo ha conseguido!
             c.nether = null;
+            if (c.juego != null) { // en campaña no se queda esperando: sigue con lo suyo
+                MiaManager.limpiarRuta(c);
+                MiaManager.decir(owner, "¡Estoy en el Nether!");
+                return true;
+            }
             c.modo = "stay";
             MiaManager.limpiarRuta(c);
             c.evento = "acabas de entrar al Nether por el portal que construiste; te quedas esperando junto al portal";
@@ -88,11 +93,10 @@ final class MiaNether {
             abortar(c, owner, "se me está haciendo muy largo");
             return true;
         }
-        if (ahora < st.espera) return true;
-        st.espera = ahora + 20;
-
         if (!st.listo) {
             if (!st.construido) {
+                if (ahora < st.espera) return true;
+                st.espera = ahora + 20;
                 if (!materiales(c, mia, owner, st)) return true;
                 montar(c, mia, owner, nivel, st);
             } else {
@@ -191,6 +195,8 @@ final class MiaNether {
             MiaManager.navegar(c, mia, ahora, delante, p -> p.distSqr(base) >= 2 && p.distSqr(base) <= 8, false);
             return;
         }
+        if (ahora < st.espera) return;
+        st.espera = ahora + 20;
         InteractionHand mano;
         if (mia.getMainHandItem().is(Items.FLINT_AND_STEEL)) mano = InteractionHand.MAIN_HAND;
         else if (mia.getOffhandItem().is(Items.FLINT_AND_STEEL)) mano = InteractionHand.OFF_HAND;

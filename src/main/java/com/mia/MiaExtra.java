@@ -54,6 +54,7 @@ final class MiaExtra {
             c.tunel = null;
             c.botin = null;
             c.nether = null;
+            c.juego = null;
             if (mia.isSleeping()) mia.stopSleeping();
             MiaSubir.olvidar(c);
             MiaManager.limpiarRuta(c);
@@ -95,6 +96,14 @@ final class MiaExtra {
             c.pvp = false;
             String error = MiaTunel.iniciar(c, mia);
             MiaManager.decir(owner, error != null ? error : "Bajo a por diamantes.");
+            return true;
+        }
+        if (!niega && texto.matches(".*\\b(pasate|pasarte|terminate|acabate|completa)\\b.*\\b(juego|minecraft)\\b.*")
+                || !niega && texto.matches(".*\\b(mata|derrota|vence|acaba con)\\b.*\\bdragon\\b.*")) {
+            c.pvp = false;
+            c.tarea = null;
+            mem.juegoHecho = false;
+            MiaJuego.iniciar(c, mia, owner, ya);
             return true;
         }
         if (!niega && texto.matches(".*\\b(portal|nether)\\b.*")

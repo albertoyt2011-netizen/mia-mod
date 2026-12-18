@@ -17,6 +17,8 @@ public final class MiaConfig {
 
     public int distanciaMaxLibre = 5000;                // en modo libre: hasta dónde puede alejarse de ti explorando (bloques)
 
+    public boolean pasarseElJuego = true;               // en modo libre, con pico de hierro y diamantes, sigue sola hasta el dragón
+
     public boolean materialesInfinitos = false;         // false: construye gastando los bloques de su mochila
 
     public static MiaConfig load() {
